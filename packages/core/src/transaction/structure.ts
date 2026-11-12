@@ -3,7 +3,7 @@ import { cloneJson, deepEqualJson, getNode, isElement, isText, sameMarkSet } fro
 import { comparePath, nextPath, parentPath, pathEquals, previousPath, toRange } from '../model/path'
 import type { Data, DeepReadonly, Doc, ElementNode, Mark, Node, Path, Point, Range, SelectionRange, TextNode } from '../model/types'
 import type { Registry } from '../plugin/registry'
-import { bannedMarks, fits, hasNewline } from '../schema/validate'
+import { acceptsAppended, blockAt, childrenAt, fits, hasNewline, stub, textsAllowed, typeAt } from '../schema/validate'
 import { mapSince } from './ranges'
 import { runStep, splitBlockAt } from './text'
 import type { Transaction } from './transaction'
@@ -26,33 +26,6 @@ export interface BlockRange {
   parent: Path
   start: number
   end: number
-}
-
-/** A stand-in element of `type`, for content checks that only read types. */
-function stub(type: string): ElementNode {
-  return { id: '', type, data: {}, children: [] }
-}
-
-function childrenAt(doc: ReadDoc, path: Path): readonly ReadNode[] {
-  if (path.length === 0) return doc.children
-  return (getNode(doc, path) as DeepReadonly<ElementNode>).children ?? []
-}
-
-function typeAt(doc: ReadDoc, path: Path): string {
-  return path.length === 0 ? 'doc' : (getNode(doc, path) as DeepReadonly<ElementNode>).type
-}
-
-/**
- * The nearest block-level element on `path` (unknown element types count as blocks), the node at
- * `path` itself included when `self`; null when there is none.
- */
-function blockAt(doc: ReadDoc, registry: Registry, path: Path, self: boolean): Path | null {
-  for (let depth = self ? path.length : path.length - 1; depth >= 1; depth--) {
-    const p = path.slice(0, depth)
-    const node = getNode(doc, p)
-    if (isElement(node) && registry.node(node.type)?.kind !== 'inline') return p
-  }
-  return null
 }
 
 /** The start and end blocks of `range` (a node range: its node's block, twice). */
@@ -453,8 +426,7 @@ export function split(
     const left = kids.slice(0, c + 1)
     const right = j === 0 ? kids.slice(c) : [stub(rightType), ...kids.slice(c + 1)]
     if (!fits(registry, node.type, left) || !fits(registry, type, right)) return null
-    if (j === 0 && type !== node.type && (bannedMarks(registry, type, right) || (!registry.isTextOnly(type) && hasNewline(right))))
-      return null
+    if (j === 0 && type !== node.type && !textsAllowed(registry, type, right)) return null
     props.push({ id: createId(), type, data })
     rightType = type
   }
@@ -498,9 +470,7 @@ function joinable(doc: ReadDoc, registry: Registry, path: Path): boolean {
   const b = siblings[at]
   if (!a || !b || !isElement(a) || !isElement(b)) return false
   for (const n of [a, b]) if (!registry.contentMatch(n.type) || registry.isIsolating(n.type)) return false
-  const moved = b.children ?? []
-  if (!fits(registry, a.type, [...(a.children ?? []), ...moved])) return false
-  if (bannedMarks(registry, a.type, moved) || (!registry.isTextOnly(a.type) && hasNewline(moved))) return false
+  if (!acceptsAppended(registry, a.type, a.children ?? [], b.children ?? [])) return false
   return fits(registry, typeAt(doc, parent), [...siblings.slice(0, at), ...siblings.slice(at + 1)])
 }
 

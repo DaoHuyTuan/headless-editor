@@ -22,8 +22,10 @@ export { DEFAULT_PRIORITY, Registry } from './plugin/registry'
 export type { RegisteredMark, RegisteredNode, ValidateResult } from './plugin/registry'
 // The compiled content automaton (`registry.contentMatch(type)`).
 export type { ContentEdge, ContentMatch } from './schema/content-match'
-// Schema checks: whether nodes fit a content expression, one child at a content state.
-export { fits, matchChild } from './schema/validate'
+// Schema checks: whether nodes fit a content expression, one child at a content state, whether
+// content (one level, or a whole subtree) is valid; and the structural predicates they build on.
+export { fits, matchChild, validContent, validNode } from './schema/validate'
+export { blockAt, childrenAt, isBlock, isContainer, typeAt } from './schema/predicates'
 // Structural checks (what `tr.wrap` / `lift` / `setBlockType` / `join` would do), for list and table plugins.
 export { blockRange, canJoin, canLift, canSetBlockType, canWrap, liftTarget } from './transaction/structure'
 export type { BlockRange } from './transaction/structure'

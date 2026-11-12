@@ -14,12 +14,13 @@ const PUBLIC = [
 ]
 
 const INTERNAL = [
-  'DEFAULT_PRIORITY', 'EditorView', 'FRAGMENT_MIME', 'Registry', 'Renderer', 'applyOp', 'blockRange', 'canJoin', 'canLift',
-  'canSetBlockType', 'canWrap', 'coerceDoc', 'corePlugin', 'deepEqualJson', 'domToModel', 'eventToKeyName', 'fits',
-  'getFragment', 'historyPlugin', 'invertOp', 'isIgnoredTarget', 'isMarkActive', 'liftTarget', 'marksAt', 'matchChild',
-  'modelToDom', 'normalize', 'normalizeKeyName', 'parseFromClipboard', 'parseSliceFromClipboard', 'readDomSelection',
-  'sameMarkSet', 'serializeForClipboard', 'serializeHTML', 'transformPastedSlice', 'transformPath',
-  'transformSelectionStrict', 'writeDomSelection',
+  'DEFAULT_PRIORITY', 'EditorView', 'FRAGMENT_MIME', 'Registry', 'Renderer', 'applyOp', 'blockAt', 'blockRange', 'canJoin',
+  'canLift', 'canSetBlockType', 'canWrap', 'childrenAt', 'coerceDoc', 'corePlugin', 'deepEqualJson', 'domToModel',
+  'eventToKeyName', 'fits', 'getFragment', 'historyPlugin', 'invertOp', 'isBlock', 'isContainer', 'isIgnoredTarget',
+  'isMarkActive', 'liftTarget', 'marksAt', 'matchChild', 'modelToDom', 'normalize', 'normalizeKeyName',
+  'parseFromClipboard', 'parseSliceFromClipboard', 'readDomSelection', 'sameMarkSet', 'serializeForClipboard',
+  'serializeHTML', 'transformPastedSlice', 'transformPath', 'transformSelectionStrict', 'typeAt', 'validContent',
+  'validNode', 'writeDomSelection',
 ]
 
 describe('the public API of @penline/core', () => {

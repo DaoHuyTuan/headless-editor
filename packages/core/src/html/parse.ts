@@ -4,7 +4,7 @@ import type { Data, ElementNode, Mark, Node, TextNode } from '../model/types'
 import type { Registry } from '../plugin/registry'
 import type { AnyPlugin, ParseRule } from '../plugin/types'
 import type { ContentMatch } from '../schema/content-match'
-import { inlineWrapping, matchChild, wrapChain } from '../schema/validate'
+import { inlineWrapping, isBlock, matchChild, wrapChain } from '../schema/validate'
 import type { Fragment } from '../transaction/fragment'
 
 /** Priority of a parse rule that declares none. */
@@ -194,10 +194,6 @@ class Parser {
     return [BOUNDARY, ...blocks, BOUNDARY]
   }
 
-  isBlock(node: Node): boolean {
-    return !isText(node) && this.registry.node(node.type)?.kind !== 'inline'
-  }
-
   /**
    * Groups items into blocks: block items are kept, `<br>` ends a block, and inline runs become
    * blocks (whitespace-only runs are dropped unless a `<br>` forces the block). A run becomes a
@@ -233,7 +229,7 @@ class Parser {
     }
     for (const item of items) {
       if (!isNode(item)) flush(item === BREAK)
-      else if (this.isBlock(item)) {
+      else if (isBlock(item, this.registry)) {
         flush(false)
         push(item as ElementNode)
       } else run.push(item)

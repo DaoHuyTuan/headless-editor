@@ -1,6 +1,7 @@
 import type { DeepReadonly, ElementNode, Node, TextNode } from '../model/types'
 import type { Registry } from '../plugin/registry'
 import type { AnyPlugin } from '../plugin/types'
+import { isBlock } from '../schema/validate'
 
 /** A plugin's options as `renderText` gets them; by default its configured options. */
 export type OptionsLookup = (plugin: AnyPlugin) => unknown
@@ -28,9 +29,4 @@ export function nodeText(node: Node | DeepReadonly<Node>, registry: Registry, op
     prev = c
   }
   return out
-}
-
-/** An element that is not inline; unknown types count as blocks. */
-function isBlock(node: DeepReadonly<Node>, registry: Registry): boolean {
-  return typeof (node as TextNode).text !== 'string' && registry.node((node as ElementNode).type)?.kind !== 'inline'
 }

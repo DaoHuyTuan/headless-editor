@@ -1,16 +1,11 @@
 import { coerceDoc, preview, type DropHandler } from '../load'
 import { createId } from '../model/id'
-import { isElement, isText } from '../model/node'
+import { isText } from '../model/node'
 import type { ElementNode, Mark, Node, TextNode } from '../model/types'
 import type { Registry } from '../plugin/registry'
 import type { ContentMatch } from '../schema/content-match'
-import { inlineWrapping, matchChild, wrapChain } from '../schema/validate'
+import { inlineWrapping, isBlock, matchChild, wrapChain } from '../schema/validate'
 import type { Fragment } from '../transaction/fragment'
-
-/** Unknown element types count as blocks, like in `insertFragment`. */
-export function isBlock(node: Node, registry: Registry): boolean {
-  return isElement(node) && registry.node(node.type)?.kind !== 'inline'
-}
 
 export function defaultBlock(registry: Registry, children: Node[]): ElementNode {
   return { id: createId(), type: registry.defaultBlock, data: {}, children }

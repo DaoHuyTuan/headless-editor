@@ -4,8 +4,9 @@ import { comparePath, parentPath, pointEquals } from './model/path'
 import { mainRange } from './model/selection'
 import type { Node, Path, Point, Range } from './model/types'
 import type { Registry } from './plugin/registry'
+import { blockPathOf } from './schema/validate'
 import type { EditorState } from './state'
-import { blockPathOf, runAt, toBlockOffset, type Run } from './transaction/text'
+import { runAt, toBlockOffset, type Run } from './transaction/text'
 import { Transaction } from './transaction/transaction'
 
 export interface FindTriggerOptions {
@@ -39,7 +40,7 @@ const isSpace = (ch: string) => /\s/.test(ch)
  */
 export function textBeforeCaret(tr: Transaction, caret: Point): { run: Run; text: string } | null {
   try {
-    const run = runAt(tr, blockPathOf(tr, caret.path), caret)
+    const run = runAt(tr, blockPathOf(tr.doc, tr.registry, caret.path), caret)
     return { run, text: run.text.slice(0, toBlockOffset(run, caret)) }
   } catch {
     return null

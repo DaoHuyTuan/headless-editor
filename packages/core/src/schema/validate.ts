@@ -1,8 +1,12 @@
 import { createId } from '../model/id'
 import { isText } from '../model/node'
-import type { DeepReadonly, Doc, ElementNode, Node } from '../model/types'
+import type { DeepReadonly, Doc, ElementNode, Node, Path } from '../model/types'
 import type { Registry } from '../plugin/registry'
 import type { ContentMatch } from './content-match'
+import { childrenAt, typeAt } from './predicates'
+
+// The structural predicates the checks below build on: one import point for both.
+export * from './predicates'
 
 /**
  * The state after `node` in content at `state`, or null when it does not fit. An unknown element
@@ -65,29 +69,13 @@ export function wrapChain(types: readonly string[], children: Node[]): ElementNo
 
 /**
  * Whether `doc` is valid against the schema of `registry`: the children of the doc and of every
- * known non-atom element match its content expression to a valid end, and texts carry only the
- * marks their parent allows. Unknown types and atoms are opaque (their subtrees are not checked).
+ * known non-atom element match its content expression to a valid end, texts carry only the marks
+ * their parent allows, and `\n` only in text-only content (`validContent` at every level). Unknown
+ * types and atoms are opaque (their subtrees are not checked).
  */
 export function isValidDoc(doc: DeepReadonly<Doc>, registry: Registry): boolean {
-  return validContent('doc', doc.children as readonly DeepReadonly<Node>[], registry)
-}
-
-function validContent(owner: string, children: readonly DeepReadonly<Node>[], registry: Registry): boolean {
-  let state: ContentMatch | null = registry.contentMatch(owner)!
-  for (const child of children) {
-    state = matchChild(state, child, registry)
-    if (!state) return false
-    if (isText(child)) {
-      if (child.marks.some((m) => !registry.allowsMark(owner, m.type))) return false
-    } else if (!validElement(child as DeepReadonly<ElementNode>, registry)) return false
-  }
-  return state.validEnd
-}
-
-function validElement(node: DeepReadonly<ElementNode>, registry: Registry): boolean {
-  const spec = registry.node(node.type)
-  if (!spec || spec.atom) return true
-  return validContent(node.type, (node.children ?? []) as readonly DeepReadonly<Node>[], registry)
+  const kids = doc.children as readonly DeepReadonly<Node>[]
+  return validContent(registry, 'doc', kids) && kids.every((k) => validNode(k, registry))
 }
 
 /**
@@ -135,11 +123,54 @@ export function missingContent(
 }
 
 /** Whether some direct text of `nodes` has a mark `owner` does not allow. */
-export function bannedMarks(registry: Registry, owner: string, nodes: readonly DeepReadonly<Node>[]): boolean {
+function bannedMarks(registry: Registry, owner: string, nodes: readonly DeepReadonly<Node>[]): boolean {
   return nodes.some((n) => isText(n) && n.marks.some((m) => !registry.allowsMark(owner, m.type)))
 }
 
 /** Whether a direct text of `nodes` holds a `\n`, which only text-only content keeps (rule 11). */
 export function hasNewline(nodes: readonly DeepReadonly<Node>[]): boolean {
   return nodes.some((n) => isText(n) && n.text.includes('\n'))
+}
+
+/** Whether the direct texts of `nodes` are allowed in `owner`: their marks (rule 8), and `\n` only in text-only content (rule 11). */
+export function textsAllowed(registry: Registry, owner: string, nodes: readonly DeepReadonly<Node>[]): boolean {
+  return !bannedMarks(registry, owner, nodes) && (registry.isTextOnly(owner) || !hasNewline(nodes))
+}
+
+/**
+ * Whether `nodes` are valid content for `owner` (an element type, or `'doc'`), at its own level:
+ * they `fits` its content expression and their texts are allowed (`textsAllowed`; inline elements
+ * are part of the content expression). True for an opaque owner (an unknown type, an atom), whose
+ * content is never checked (rule 7).
+ */
+export function validContent(registry: Registry, owner: string, nodes: readonly DeepReadonly<Node>[]): boolean {
+  if (!registry.contentMatch(owner)) return true
+  return fits(registry, owner, nodes) && textsAllowed(registry, owner, nodes)
+}
+
+/** Whether the element (or the doc, at `[]`) at `path` holds valid content (`validContent`, its own level). */
+export function validAt(doc: DeepReadonly<Doc>, registry: Registry, path: Path): boolean {
+  return validContent(registry, typeAt(doc, path), childrenAt(doc, path))
+}
+
+/** Whether `node` and its whole subtree are valid (`validContent` at every element; texts and opaque elements are). */
+export function validNode(node: DeepReadonly<Node>, registry: Registry): boolean {
+  if (isText(node)) return true
+  const kids = node.children ?? []
+  if (!registry.contentMatch(node.type)) return true
+  return validContent(registry, node.type, kids) && kids.every((k) => validNode(k, registry))
+}
+
+/**
+ * Whether an element of type `owner` holding `kids` stays valid with `moved` appended (a join, a
+ * merge): the whole content fits, and the marks and `\n` of the moved texts are allowed. The kept
+ * children's texts are not checked again.
+ */
+export function acceptsAppended(
+  registry: Registry,
+  owner: string,
+  kids: readonly DeepReadonly<Node>[],
+  moved: readonly DeepReadonly<Node>[],
+): boolean {
+  return fits(registry, owner, [...kids, ...moved]) && textsAllowed(registry, owner, moved)
 }

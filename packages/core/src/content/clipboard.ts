@@ -1,7 +1,7 @@
 import type { Editor } from '../editor'
 import { serializeHTML } from '../html/serialize'
 import { parseHTML } from '../html/parse'
-import { defaultBlock, dropCollector, isBlock, sanitizeFragment } from './sanitize'
+import { defaultBlock, dropCollector, sanitizeFragment } from './sanitize'
 import { nodeText } from './text'
 import { mainRange, single } from '../model/selection'
 import { cloneJson, getNode } from '../model/node'
@@ -10,7 +10,7 @@ import type { Registry } from '../plugin/registry'
 import type { DropHandler } from '../load'
 import type { Fragment } from '../transaction/fragment'
 import { clampSlice, fragmentSlice, hasFragmentDepths, maxOpenSlice, sliceAt, type Slice } from '../transaction/slice'
-import { fits } from '../schema/validate'
+import { fits, isBlock } from '../schema/validate'
 import { marksAt, marksOfRange } from '../transaction/marks'
 
 /**

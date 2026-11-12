@@ -4,8 +4,8 @@ import { cloneJson, deepEqualJson, getNode, isElement, isText, nodeEntries } fro
 import { comparePoint, parentPath, toRange } from '../model/path'
 import { isNodeRange } from '../model/selection'
 import type { Data, DeepReadonly, Doc, ElementNode, Json, Mark, Node, Path, Point, Range, SelectionRange, TextNode } from '../model/types'
+import { blockPathOf, isBlock } from '../schema/validate'
 import {
-  blockPathOf,
   deleteRangeStep,
   insertBlockNodeStep,
   isInlineOpaque,
@@ -230,7 +230,7 @@ export function insertInlineNode(tr: Transaction, node: ElementNode): boolean {
       sel = out
     }
     const r = toRange(sel)
-    const block = getNode(tr.doc, blockPathOf(tr, r.start.path)) as ElementNode
+    const block = getNode(tr.doc, blockPathOf(tr.doc, tr.registry, r.start.path)) as ElementNode
     if (!tr.registry.allowsInline(block.type, node.type)) return sel === range ? false : sel
     const deleted = deleteRangeStep(tr, r)
     const point = deleted ?? r.start
@@ -266,7 +266,7 @@ function isEmptyBlock(node: DeepReadonly<Node>): boolean {
  * block: the caret goes there.
  */
 function insertBlocks(tr: Transaction, point: Point, fragment: Node[], used: Set<string>): Point {
-  const blockPath = blockPathOf(tr, point.path)
+  const blockPath = blockPathOf(tr.doc, tr.registry, point.path)
   const block = getNode(tr.doc, blockPath) as ElementNode
   const newId = () => {
     const id = freshId(used)
@@ -367,9 +367,8 @@ export function insertFragmentStep(tr: Transaction, fragment: Fragment, sel: Sel
   // same split / merge rules as at any caret. An empty fragment only removes the node.
   if (nodeEdit && isNodeRange(sel)) {
     if (fragment.length === 0) return { out: replaceNodeStep(tr, sel, 'delete') }
-    const block = (n: Node): n is ElementNode => isElement(n) && tr.registry.node(n.type)?.kind !== 'inline'
-    const opaqueBlock = (n: Node): boolean => block(n) && isOpaque(n, tr.registry)
-    if (block(fragment[0]!) && (opaqueBlock(fragment[0]!) || opaqueBlock(fragment[fragment.length - 1]!)))
+    const opaqueBlock = (n: Node): boolean => isBlock(n, tr.registry) && isOpaque(n as ElementNode, tr.registry)
+    if (isBlock(fragment[0], tr.registry) && (opaqueBlock(fragment[0]!) || opaqueBlock(fragment[fragment.length - 1]!)))
       return replaceNodeWithBlocksStep(tr, sel, withUniqueIds(fragment, docIds(tr)))
     const out = replaceNodeStep(tr, sel, { text: '' })
     if (!out) return { out, failed: true }
@@ -384,7 +383,7 @@ export function insertFragmentStep(tr: Transaction, fragment: Fragment, sel: Sel
   const used = docIds(tr)
   const nodes = withUniqueIds(fragment, used)
   const first = nodes[0]!
-  const isBlockFragment = isElement(first) && tr.registry.node(first.type)?.kind !== 'inline'
+  const isBlockFragment = isBlock(first, tr.registry)
 
   if (!isBlockFragment) return { out: caret(insertInline(tr, point, nodes)) }
   const opaque = (n: Node): boolean => isElement(n) && isOpaque(n, tr.registry)
@@ -396,7 +395,7 @@ export function insertFragmentStep(tr: Transaction, fragment: Fragment, sel: Sel
     }
     // Into an empty block of another type or data, it goes in whole in that block's place
     // (`insertBlocks`); otherwise its content is inline content at the caret.
-    const target = getNode(tr.doc, blockPathOf(tr, point.path))
+    const target = getNode(tr.doc, blockPathOf(tr.doc, tr.registry, point.path))
     const own = first as ElementNode
     if (!(isEmptyBlock(target) && isElement(target) && (target.type !== own.type || !deepEqualJson(target.data as Data, own.data))))
       return { out: caret(insertInline(tr, point, own.children ?? [])) }

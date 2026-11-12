@@ -13,7 +13,7 @@
  */
 import { z } from 'zod'
 import { createId, createSelection, definePlugin, findPathById, getNode, isElement, isNodeRange, isNodeSelection, isText, mainRange, mergeAttrs, nextPath, nodeText, type Command, type Decoration, type DeepReadonly, type Doc, type Editor, type ElementNode, type Fragment, type HTMLAttributes, type Node, type Operation, type OptionsLookup, type Path, type PluginContext, type Point, type Registry, type SelectionRange, type Transaction } from '@penline/core'
-import { applyOp } from '@penline/core/internal'
+import { applyOp, blockAt, isBlock } from '@penline/core/internal'
 import { defaultHighlighter, type HighlightToken, type Highlighter } from './highlight'
 
 export { defaultHighlighter, type HighlightToken, type Highlighter } from './highlight'
@@ -42,20 +42,15 @@ type Ctx = PluginContext<CodeBlockOptions, undefined>
 type ReadonlyDoc = DeepReadonly<Doc> | Doc
 
 /**
- * The path of the nearest block-level element containing the node at `path` (the node itself when it
- * is a block element), or null. Unknown element types count as blocks.
+ * The path of the nearest block containing the node at `path`, the node itself included (`blockAt`),
+ * or null; null too for a path that is not in `doc`.
  */
 function blockPathOf(doc: ReadonlyDoc, registry: Registry, path: Path): Path | null {
-  for (let depth = path.length; depth >= 1; depth--) {
-    let node: DeepReadonly<Node>
-    try {
-      node = getNode(doc as Doc, path.slice(0, depth))
-    } catch {
-      return null
-    }
-    if (isElement(node) && registry.node(node.type)?.kind !== 'inline') return path.slice(0, depth)
+  try {
+    return blockAt(doc, registry, path, true)
+  } catch {
+    return null
   }
-  return null
 }
 
 /** Whether the node at `path` is inside (or is) a code block. */
@@ -481,10 +476,7 @@ function addsFormatting(tr: Transaction): boolean {
   return marks > 0 && marksInCode === marks && !(storesMarks && someOutside)
 }
 
-const isBlockFragment = (fragment: Fragment, registry: Registry): boolean => {
-  const first = fragment[0]
-  return !!first && isElement(first) && registry.node(first.type)?.kind !== 'inline'
-}
+const isBlockFragment = (fragment: Fragment, registry: Registry): boolean => isBlock(fragment[0], registry)
 
 /**
  * Inline content holding newlines (text copied from inside a code block) split into default blocks,
@@ -663,10 +655,10 @@ export const codeBlock = definePlugin({
     if (target && !isNodeRange(target) && inCodeBlock(state.doc, registry, target.anchor.path)) {
       const options = editorOptions(ctx.editor)
       // One line per block, nested ones (a list's items) included; inline content joins as is.
-      const isBlockEl = (n: Node): n is ElementNode => isElement(n) && registry.node(n.type)?.kind !== 'inline'
       const lines = (n: Node): string[] => {
-        const kids = isBlockEl(n) && !registry.node(n.type)?.plugin.spec.renderText ? (n.children ?? []) : []
-        return kids.length > 0 && kids.every(isBlockEl) ? kids.flatMap(lines) : [nodeText(n, registry, options)]
+        const el = n as ElementNode
+        const kids = isBlock(n, registry) && !registry.node(el.type)?.plugin.spec.renderText ? (el.children ?? []) : []
+        return kids.length > 0 && kids.every((k) => isBlock(k, registry)) ? kids.flatMap(lines) : [nodeText(n, registry, options)]
       }
       const text = isBlockFragment(fragment, registry)
         ? fragment.flatMap(lines).join('\n')

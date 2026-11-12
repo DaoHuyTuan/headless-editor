@@ -6,7 +6,7 @@ import { isNodeRange, mainRange } from '../model/selection'
 import type { DeepReadonly, Doc, ElementNode, Node, Path, Point, Range, SelectionRange } from '../model/types'
 import type { Registry } from '../plugin/registry'
 import type { ContentMatch } from '../schema/content-match'
-import { bannedMarks, fits, hasNewline, matchChild, missingContent } from '../schema/validate'
+import { blockPathOf, childrenAt, fits, isBlock, isContainer, matchChild, missingContent, stub, typeAt, validNode } from '../schema/validate'
 import {
   docIds,
   endOfInserted,
@@ -18,7 +18,7 @@ import {
   type FragmentStep,
 } from './fragment'
 import { ordered } from './ranges'
-import { blockPathOf, deleteRangeStep, replaceNodeStep, runStep, splitBlockAt } from './text'
+import { deleteRangeStep, replaceNodeStep, runStep, splitBlockAt } from './text'
 import { Transaction } from './transaction'
 
 /**
@@ -35,33 +35,14 @@ export interface Slice {
 
 type ReadDoc = DeepReadonly<Doc>
 
-/** Unknown element types count as blocks (as in `insertFragment`). */
-function isBlockNode(node: DeepReadonly<Node> | undefined, registry: Registry): node is ElementNode {
-  return !!node && isElement(node as Node) && registry.node((node as ElementNode).type)?.kind !== 'inline'
-}
-
-/** A registered non-atom block that is not a textblock: it holds blocks. */
-function isContainer(node: Node, registry: Registry): node is ElementNode {
-  if (!isElement(node)) return false
-  const spec = registry.node(node.type)
-  return !!spec && spec.kind === 'block' && !spec.atom && !registry.isTextblock(node.type)
-}
-
-function childrenOf(doc: ReadDoc, path: Path): readonly DeepReadonly<Node>[] {
-  if (path.length === 0) return doc.children
-  return (getNode(doc, path) as DeepReadonly<ElementNode>).children ?? []
-}
-
-function typeOf(doc: ReadDoc, path: Path): string {
-  return path.length === 0 ? 'doc' : (getNode(doc, path) as DeepReadonly<ElementNode>).type
-}
-
 /**
  * How deep `node` can be open on `side`: down its edge children to a textblock, through containers
  * only. With `isolating: false`, an isolating node (a table cell) is never opened.
  */
-function maxOpen(node: Node | undefined, side: 'start' | 'end', registry: Registry, isolating = true): number {
-  if (!isBlockNode(node, registry) || isOpaque(node, registry)) return 0
+function maxOpen(n: Node | undefined, side: 'start' | 'end', registry: Registry, isolating = true): number {
+  if (!isBlock(n, registry)) return 0
+  const node = n as ElementNode
+  if (isOpaque(node, registry)) return 0
   if (!isolating && registry.isIsolating(node.type)) return 0
   if (registry.isTextblock(node.type)) return 1
   const kids = node.children ?? []
@@ -72,7 +53,7 @@ function maxOpen(node: Node | undefined, side: 'start' | 'end', registry: Regist
 export function clampSlice(slice: Slice, registry: Registry): Slice {
   const { content } = slice
   const depth = (n: unknown) => (typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : 0)
-  if (!isBlockNode(content[0], registry)) return { content, openStart: 0, openEnd: 0 }
+  if (!isBlock(content[0], registry)) return { content, openStart: 0, openEnd: 0 }
   return {
     content,
     openStart: Math.min(depth(slice.openStart), maxOpen(content[0], 'start', registry)),
@@ -85,7 +66,7 @@ export function clampSlice(slice: Slice, registry: Registry): Slice {
  * textblock (it merges into the caret's block), 0 elsewhere and for inline content.
  */
 export function fragmentSlice(content: Fragment, registry: Registry): Slice {
-  if (!isBlockNode(content[0], registry)) return { content, openStart: 0, openEnd: 0 }
+  if (!isBlock(content[0], registry)) return { content, openStart: 0, openEnd: 0 }
   const edge = (n: Node) => (registry.isTextblock((n as ElementNode).type) ? 1 : 0)
   return { content, openStart: edge(content[0]!), openEnd: edge(content[content.length - 1]!) }
 }
@@ -97,7 +78,7 @@ export function fragmentSlice(content: Fragment, registry: Registry): Slice {
  * `insertSlice` closes both ends when neither lines up with the target (`closeUnaligned`).
  */
 export function maxOpenSlice(content: Fragment, registry: Registry): Slice {
-  if (!isBlockNode(content[0], registry)) return { content, openStart: 0, openEnd: 0 }
+  if (!isBlock(content[0], registry)) return { content, openStart: 0, openEnd: 0 }
   return {
     content,
     openStart: maxOpen(content[0], 'start', registry, false),
@@ -123,11 +104,11 @@ export function sliceAt(doc: ReadDoc, registry: Registry, range: Range, node?: P
   let depth = 0
   while (depth < start.path.length && depth < end.path.length && start.path[depth] === end.path[depth]) depth++
   const ancestor = start.path.slice(0, depth)
-  if (!isBlockNode(content[0], registry)) return { slice: { content, openStart: 0, openEnd: 0 }, ancestor }
+  if (!isBlock(content[0], registry)) return { slice: { content, openStart: 0, openEnd: 0 }, ancestor }
   /** The block elements cut open between the common ancestor and the text at `p`. */
   const open = (p: Point) => {
     let n = 0
-    for (let d = depth + 1; d < p.path.length; d++) if (isBlockNode(getNode(doc, p.path.slice(0, d)), registry)) n++
+    for (let d = depth + 1; d < p.path.length; d++) if (isBlock(getNode(doc, p.path.slice(0, d)), registry)) n++
     return n
   }
   return { slice: clampSlice({ content, openStart: open(start), openEnd: open(end) }, registry), ancestor }
@@ -170,19 +151,19 @@ function reduce(slice: Slice, registry: Registry, textblocks: boolean): Slice {
 function flatFits(tr: Transaction, slice: Slice, sel: SelectionRange, nodeEdit: boolean): boolean {
   const { registry } = tr
   const { content } = slice
-  if (!isBlockNode(content[0], registry)) return true
+  if (!isBlock(content[0], registry)) return true
   if (!hasFragmentDepths(slice, registry) || content.some((n) => isContainer(n, registry))) return false
   // A node-selected inline atom is replaced inside its block: that block is the target.
   const selected = nodeEdit && isNodeRange(sel) ? sel.node : null
   const node =
-    selected && registry.node(typeOf(tr.doc, selected))?.kind !== 'inline'
+    selected && isBlock(getNode(tr.doc, selected), registry)
       ? selected
-      : blockPathOf(tr, selected ?? toRange(sel).start.path)
+      : blockPathOf(tr.doc, tr.registry, selected ?? toRange(sel).start.path)
   if (node.length !== 1) return false
   const kids = tr.doc.children
   const i = node[0]!
-  const stub = { id: '', type: typeOf(tr.doc, node), data: {}, children: [] }
-  return !fits(registry, 'doc', kids) || fits(registry, 'doc', [...kids.slice(0, i), stub, ...content, stub, ...kids.slice(i + 1)])
+  const half = stub(typeAt(tr.doc, node))
+  return !fits(registry, 'doc', kids) || fits(registry, 'doc', [...kids.slice(0, i), half, ...content, half, ...kids.slice(i + 1)])
 }
 
 /**
@@ -197,7 +178,7 @@ function alignedDepth(tr: Transaction, slice: Slice, side: 'start' | 'end', bloc
   if (depth < 1 || depth > D) return 0
   let node: Node | undefined = side === 'start' ? content[0] : content[content.length - 1]
   for (let j = 1; j < depth; j++) {
-    const type = typeOf(doc, blockPath.slice(0, D - depth + j))
+    const type = typeAt(doc, blockPath.slice(0, D - depth + j))
     if (!node || !isElement(node) || node.type !== type || registry.isIsolating(type) || !registry.contentMatch(type)) return 0
     const kids: Node[] = node.children ?? []
     node = side === 'start' ? kids[0] : kids[kids.length - 1]
@@ -277,7 +258,7 @@ function fitsToTry(tr: Transaction, slice: Slice, blockPath: Path): Fit[] {
   let levels = 0
   for (let k = 1; k <= D; k++) {
     if (k > 1) {
-      const type = typeOf(doc, blockPath.slice(0, D - k + 1))
+      const type = typeAt(doc, blockPath.slice(0, D - k + 1))
       if (registry.isIsolating(type) || !registry.contentMatch(type)) break
     }
     levels = k
@@ -290,29 +271,14 @@ function fitsToTry(tr: Transaction, slice: Slice, blockPath: Path): Fit[] {
 function isEmptyTree(node: DeepReadonly<Node>, registry: Registry): boolean {
   if (isText(node as Node)) return (node as { text: string }).text === ''
   const el = node as ElementNode
-  if (!isBlockNode(el, registry) || isOpaque(el, registry)) return false
+  if (!isBlock(el, registry) || isOpaque(el, registry)) return false
   return (el.children ?? []).every((c) => isEmptyTree(c, registry))
-}
-
-/** Whether `node` and its whole subtree are valid: content matches, marks allowed, `\n` only in text-only content. */
-function validNode(node: DeepReadonly<Node>, registry: Registry): boolean {
-  if (isText(node as Node)) return true
-  const el = node as DeepReadonly<ElementNode>
-  const spec = registry.node(el.type)
-  if (!spec || spec.atom) return true
-  const kids = el.children ?? []
-  return (
-    fits(registry, el.type, kids) &&
-    !bannedMarks(registry, el.type, kids) &&
-    (registry.isTextOnly(el.type) || !hasNewline(kids)) &&
-    kids.every((k) => validNode(k, registry))
-  )
 }
 
 /** Appends the open node `node`'s content to the element at `path` (its counterpart), `levels` deep along last children. */
 function mergeBack(tr: Transaction, path: Path, node: ElementNode, levels: number): void {
   const kids = node.children ?? []
-  const len = childrenOf(tr.doc, path).length
+  const len = childrenAt(tr.doc, path).length
   if (levels > 1) mergeBack(tr, [...path, len - 1], kids[0] as ElementNode, levels - 1)
   const rest = levels > 1 ? kids.slice(1) : kids
   rest.forEach((c, j) => tr.insertNode([...path, len + j], c))
@@ -387,8 +353,8 @@ function wrapRun(registry: Registry, state: ContentMatch, first: ElementNode, qu
  */
 function place(tr: Transaction, parent: Path, index: number, nodes: Node[], wrap: boolean): Node[] | null {
   const { registry } = tr
-  let state: ContentMatch | null = registry.contentMatch(typeOf(tr.doc, parent)) ?? null
-  for (const k of childrenOf(tr.doc, parent).slice(0, index)) state = state && matchChild(state, k, registry)
+  let state: ContentMatch | null = registry.contentMatch(typeAt(tr.doc, parent)) ?? null
+  for (const k of childrenAt(tr.doc, parent).slice(0, index)) state = state && matchChild(state, k, registry)
   if (!state) return null
   const out: Node[] = []
   const queue = [...nodes]
@@ -407,8 +373,8 @@ function place(tr: Transaction, parent: Path, index: number, nodes: Node[], wrap
       state = state.matchType(wrapped.type)!
       continue
     }
-    if (isContainer(n, registry) && (n.children ?? []).length > 0) {
-      queue.unshift(...n.children!)
+    if (isContainer(n, registry) && ((n as ElementNode).children ?? []).length > 0) {
+      queue.unshift(...(n as ElementNode).children!)
       continue
     }
     return null
@@ -480,8 +446,8 @@ function fitAt(tr: Transaction, slice: Slice, point: Point, blockPath: Path, fit
       ? endOfInserted(placed, parent, i + 1, registry)
       : null
   const fitsWithout = (index: number) => {
-    const kids = childrenOf(tr.doc, parent)
-    return fits(registry, typeOf(tr.doc, parent), [...kids.slice(0, index), ...kids.slice(index + 1)])
+    const kids = childrenAt(tr.doc, parent)
+    return fits(registry, typeAt(tr.doc, parent), [...kids.slice(0, index), ...kids.slice(index + 1)])
   }
   let count = 2 + placed.length
   const rightIndex = i + 1 + placed.length
@@ -496,8 +462,8 @@ function fitAt(tr: Transaction, slice: Slice, point: Point, blockPath: Path, fit
     count--
   }
 
-  const kids = childrenOf(tr.doc, parent)
-  if (!fits(registry, typeOf(tr.doc, parent), kids)) return null
+  const kids = childrenAt(tr.doc, parent)
+  if (!fits(registry, typeAt(tr.doc, parent), kids)) return null
   for (let n = i; n < i + count; n++) if (!validNode(kids[n]!, registry)) return null
 
   const remainder: Point = { path: [...rightInner, lastKids.length, ...rightStart.path.slice(D + 1)], offset: 0 }
@@ -521,8 +487,8 @@ function fitTry(tr: Transaction, slice: Slice, sel: SelectionRange, nodeEdit: bo
   }
   const range = toRange(target)
   const point = deleteRangeStep(tr, range) ?? range.start
-  const blockPath = blockPathOf(tr, point.path)
-  if (!tr.registry.isTextblock(typeOf(tr.doc, blockPath))) return 'none'
+  const blockPath = blockPathOf(tr.doc, tr.registry, point.path)
+  if (!tr.registry.isTextblock(typeAt(tr.doc, blockPath))) return 'none'
   const fit = fitsToTry(tr, slice, blockPath)[index]
   return fit ? fitAt(tr, slice, point, blockPath, fit) : 'none'
 }
@@ -558,13 +524,13 @@ export function insertSliceStep(tr: Transaction, input: Slice, sel: SelectionRan
   const { registry } = tr
   const selected = nodeEdit && isNodeRange(sel) ? sel.node : null
   const target =
-    selected && registry.node(typeOf(tr.doc, selected))?.kind !== 'inline'
+    selected && isBlock(getNode(tr.doc, selected), registry)
       ? selected
-      : blockPathOf(tr, selected ?? toRange(sel).start.path)
+      : blockPathOf(tr.doc, tr.registry, selected ?? toRange(sel).start.path)
   let slice = reduce(closeUnaligned(tr, clampSlice(input, registry), target), registry, false)
   if (flatFits(tr, slice, sel, nodeEdit)) return insertFragmentStep(tr, slice.content, sel, nodeEdit)
   slice = reduce(slice, registry, true)
-  if (!isBlockNode(slice.content[0], registry)) return insertFragmentStep(tr, slice.content, sel, nodeEdit)
+  if (!isBlock(slice.content[0], registry)) return insertFragmentStep(tr, slice.content, sel, nodeEdit)
   return fitStep(tr, slice, sel, nodeEdit)
 }
 

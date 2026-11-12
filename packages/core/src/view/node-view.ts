@@ -3,6 +3,7 @@ import { deepEqualJson } from '../model/node'
 import { findPathById } from '../model/find'
 import type { Data, ElementNode, Path } from '../model/types'
 import type { NodeViewFactory, NodeViewInstance, NodeViewProps } from '../plugin/types'
+import { isContainer } from '../schema/validate'
 
 interface HostedView {
   instance: NodeViewInstance
@@ -80,16 +81,10 @@ export class NodeViewHost {
     const changed =
       force ||
       prev.selected !== selected ||
-      (prev.node !== node && (this.isContainer(node.type) || !deepEqualJson(prev.node.data as Data, node.data)))
+      (prev.node !== node && (isContainer(node, this.editor.registry) || !deepEqualJson(prev.node.data as Data, node.data)))
     if (!changed) return
     view.props = this.props(node, selected, prev.contentDOM)
     view.instance.update(view.props)
-  }
-
-  /** A non-atom block whose content is not inline only (a list, a quote, a table). */
-  private isContainer(type: string): boolean {
-    const registered = this.editor.registry.node(type)
-    return !!registered && registered.kind === 'block' && !registered.atom && !this.editor.registry.isTextblock(type)
   }
 
   /** Destroys the view of the element `id` (no-op when there is none). */

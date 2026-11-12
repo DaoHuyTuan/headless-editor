@@ -6,12 +6,13 @@ import { checkTag, serializeHTML } from './html/serialize'
 import { runInputRules } from './input-rules'
 import { coerceDoc } from './load'
 import { firstEditableCaret, isEditableRange, rehomeRanges } from './model/editable'
-import { cloneJson, deepEqualJson, getNode, isElement } from './model/node'
+import { cloneJson, deepEqualJson, getNode } from './model/node'
 import { comparePoint } from './model/path'
 import { mainRange, selectionEquals } from './model/selection'
 import type { Data, DeepReadonly, Doc, ElementNode, Json, Point, Selection, SelectionRange } from './model/types'
 import { normalize } from './normalize'
 import { Registry } from './plugin/registry'
+import { blockAncestorOfType } from './schema/validate'
 import type {
   AnyPlugin,
   BoundCommands,
@@ -473,8 +474,9 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
     if (!sel) return false
     return sel.ranges.every((range) => {
       const start = comparePoint(range.anchor, range.focus) <= 0 ? range.anchor : range.focus
-      const block = this.blockAncestorOfType(start.path, type)
-      if (!block) return false
+      const at = blockAncestorOfType(this._state.doc, this.registry, start.path, type)
+      if (!at) return false
+      const block = getNode(this._state.doc, at) as DeepReadonly<ElementNode>
       if (!data) return true
       return Object.entries(data).every(([k, v]) => v === undefined || (k in block.data && deepEqualJson(block.data[k] as Json, v)))
     })
@@ -716,14 +718,5 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
       }
     }
     return out
-  }
-
-  /** The innermost block-level element of `type` on `path`, the textblock included (unknown element types count as blocks). */
-  private blockAncestorOfType(path: number[], type: string): DeepReadonly<ElementNode> | null {
-    for (let depth = path.length - 1; depth >= 1; depth--) {
-      const node = getNode(this._state.doc, path.slice(0, depth))
-      if (isElement(node) && node.type === type && this.registry.node(node.type)?.kind !== 'inline') return node
-    }
-    return null
   }
 }
