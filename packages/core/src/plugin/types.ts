@@ -234,11 +234,22 @@ export interface PluginSpec<
   inputRules?: InputRule<PluginContext<O, S, C, T>>[]
   handleDOMEvents?: Partial<Record<DOMEventName, (event: Event, ctx: PluginContext<O, S, C, T>) => boolean>>
   filterTransaction?: (tr: Transaction, state: EditorState) => boolean
-  appendTransaction?: (trs: Transaction[], oldState: EditorState, newState: EditorState) => Transaction | null
   /**
-   * Fixes one entry of a changed doc (edits go on `tr`). Also runs on the content the constructor
-   * loads, before any command is bound: `ctx.commands` is empty and `ctx.storage` undefined there, so
-   * edit through `tr` only.
+   * A follow-up tr after `trs` were applied, or null. `newState` is the editor's state by then, so
+   * `ctx.editor.createTransaction()` starts from it (with the editor's dev mode).
+   */
+  appendTransaction?: (
+    trs: Transaction[],
+    oldState: EditorState,
+    newState: EditorState,
+    ctx: PluginContext<O, S, C, T>,
+  ) => Transaction | null
+  /**
+   * Fixes one entry of a changed doc (edits go on `tr`). On load (the constructor, `setContent`) it
+   * is called for every entry; after an edit, only for the elements whose content (or data) the tr
+   * changed, their ancestors, and the inline content (texts, inline elements) of those: an untouched
+   * block is not visited again. Also runs on the content the constructor loads, before any command is bound:
+   * `ctx.commands` is empty and `ctx.storage` undefined there, so edit through `tr` only.
    */
   normalize?: (entry: [Node, Path], tr: Transaction, ctx: PluginContext<O, S, C, T>) => void
   parseHTML?: ParseRule[]

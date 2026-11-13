@@ -22,8 +22,9 @@ export function touchedRoot(tr: Transaction): boolean {
 /**
  * Records, before `op` is applied to `doc`, the elements whose children it changes: the parent of
  * its path (both parents for a move, `newPath` being a pre-move path), the elements on the way
- * there, the node itself for an element split or the previous sibling for a merge, and every
- * element of an inserted subtree; and the doc itself when an op's parent path is the doc (`touchedRoot`).
+ * there, the node itself for an element split or a data change, the previous sibling for a merge,
+ * and every element of an inserted subtree; and the doc itself when an op's parent path is the doc
+ * (`touchedRoot`).
  * Normalization checks content only on these (and everything when the tr has no doc op yet). Ids
  * are enough: an element keeps its id across ops, so the set needs no mapping; a repeated id only
  * causes an extra check.
@@ -65,6 +66,10 @@ export function recordTouched(tr: Transaction, doc: DeepReadonly<Doc>, op: Opera
       if (typeof id === 'string') set.add(id)
       return
     }
+    case 'set_node_data':
+      // The node itself changed (its data), not only its parent's content: plugin hooks revisit it.
+      chain(op.path)
+      return
     case 'merge_node': {
       chain(parent)
       const i = op.path[op.path.length - 1]!
