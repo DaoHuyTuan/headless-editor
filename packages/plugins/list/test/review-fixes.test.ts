@@ -51,10 +51,11 @@ describe('joining only what an edit made adjacent', () => {
     const after = { ...ed.state, doc: big() }
     const trs = [{ docChanged: true, meta: {} }] as unknown as Transaction[]
     const append = bulletList.spec.appendTransaction!
-    append(trs, before, after) // warm up
+    const ctx = { editor: ed } as unknown as Parameters<typeof append>[3]
+    append(trs, before, after, ctx) // warm up
     const olds = Array.from({ length: 5 }, () => ({ ...before, doc: big() }))
     const t0 = performance.now()
-    for (const old of olds) expect(append(trs, old, after)).toBeNull()
+    for (const old of olds) expect(append(trs, old, after, ctx)).toBeNull()
     // A linear scan takes a few ms each; the old find-per-child scan took ~2 s per call.
     expect((performance.now() - t0) / 5).toBeLessThan(100)
   })

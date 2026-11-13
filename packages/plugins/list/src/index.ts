@@ -33,7 +33,7 @@ import {
   parentPath,
   single,
   toRange,
-  Transaction,
+  type Transaction,
   transformPoint,
   type Command,
   type Data,
@@ -854,12 +854,17 @@ function scan(before: ReadDoc, doc: ReadDoc): Path[] {
  * editor's initial content is not changed; `setContent` is.
  */
 function joinAdjacent(type: string) {
-  return (trs: Transaction[], oldState: { doc: ReadDoc }, newState: EditorState): Transaction | null => {
+  return (
+    trs: Transaction[],
+    oldState: { doc: ReadDoc },
+    newState: EditorState,
+    ctx: PluginContext<ListOptions, undefined>,
+  ): Transaction | null => {
     if (!trs.some((t) => t.docChanged && t.meta.origin !== 'history')) return null
     const paths = scan(oldState.doc, newState.doc).filter((p) => typeAt(newState.doc, p) === type)
     if (paths.length === 0) return null
-    const { registry, dev } = trs[0]!
-    const tr = new Transaction(newState, registry, { dev })
+    // `newState` is the editor's state by now, so the editor's tr starts from it.
+    const tr = ctx.editor.createTransaction()
     // Last first: a join only moves the nodes after it (and the joined list's own subtree).
     for (const path of paths.reverse()) tr.join(path)
     return tr.ops.length > 0 ? tr : null
