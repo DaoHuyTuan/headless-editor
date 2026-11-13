@@ -14,8 +14,13 @@ plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed be
 - The normalize hook costs O(rows) per keystroke inside a table (the table is an ancestor of every edit in it, so
   `extractCaptions` and `padRows` scan its rows each time).
 - `colspan` / `rowspan` are not preserved: spanned cells parse as single cells and ragged rows are padded.
-- In a list's first item inside a cell, Tab is consumed by the list (nothing to sink) and does not move to the next
-  cell; the list wins Tab by priority (items 130, table 120).
+- Tab in a list item inside a cell: the list wins by priority (items 130, table 120). With nothing to sink (a
+  first item) a single range falls through to the table (next cell), but with several ranges (one caret in a
+  cell's list item, one in a cell paragraph) the list takes Tab for all of them, so nothing moves to the next cell.
+  The fall-through applies to any isolating ancestor: one whose plugin has no Tab would let focus leave the editor
+  (only table cells are isolating today).
+- `removeTable` (via `acceptsAt`) removes the table with no filler when its parent's content is already invalid or
+  has no content match (before, a default block was added when the result was invalid); untested.
 - Firefox is not in the e2e suite (table DOM input checked in Chromium and WebKit only).
 
 ### Toggle
