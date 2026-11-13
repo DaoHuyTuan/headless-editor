@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CodeBlockView } from '@penline/code-block/react'
+import { taskItemView } from '@penline/list/react'
 import { MentionSuggestion, MentionView, type MentionViewProps } from '@penline/mention/react'
 import { EditorContent, useEditor } from '@penline/react'
 import { toggleNodeViews } from '@penline/toggle/react'
@@ -21,6 +22,7 @@ const nodeViews = {
   image: PlaygroundImageView,
   mention: PlaygroundMentionView,
   codeBlock: CodeBlockView,
+  taskItem: taskItemView,
   ...(nativeToggle ? {} : toggleNodeViews),
 }
 const pluginOptions = { image: { upload: fakeUpload, onUploadError }, mention: { fetchUsers } }
