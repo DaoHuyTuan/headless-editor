@@ -21,6 +21,9 @@ const INTERNAL = [
   'parseFromClipboard', 'parseSliceFromClipboard', 'readDomSelection', 'sameMarkSet', 'serializeForClipboard',
   'serializeHTML', 'transformPastedSlice', 'transformPath', 'transformSelectionStrict', 'typeAt', 'validContent',
   'validNode', 'writeDomSelection',
+  // For plugins: placement, editable texts and the per-range step runner.
+  'acceptsAt', 'blockAncestorOfType', 'defaultNodeAt', 'editableTextEntries', 'firstTextPath', 'isOpaque', 'mapSince',
+  'runStep', 'validAt',
 ]
 
 describe('the public API of @penline/core', () => {

@@ -262,7 +262,7 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
         for (const plugin of this.registry.plugins) {
           const append = plugin.spec.appendTransaction
           if (!append) continue
-          const next = append(pending, roundBefore, this._state)
+          const next = append(pending, roundBefore, this._state, this.getContext(plugin))
           if (!next) continue
           if (next.meta.origin === undefined) next.meta.origin = 'plugin'
           if (appendedTo) next.meta.appendedTo = appendedTo

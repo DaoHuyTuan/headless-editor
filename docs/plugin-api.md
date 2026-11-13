@@ -305,8 +305,9 @@ Called for every transaction before it is applied. Return `false` to veto it: th
 
 Example: code block vetoes trs that add a mark inside a code block.
 
-### `appendTransaction(trs, oldState, newState) => Transaction | null`
+### `appendTransaction(trs, oldState, newState, ctx) => Transaction | null`
 Called after transactions are applied. Return a follow-up tr, created from `newState`, to fix things up, or `null`.
+- `newState` is the editor's state by then, so `ctx.editor.createTransaction()` builds that tr (with the editor's dev mode). `ctx` is the plugin's [context](#the-ctx-object), as in the other hooks.
 - Appended trs join the undo step of the tr that triggered them.
 - They inherit `addToHistory: false` from that tr.
 
@@ -498,7 +499,7 @@ const myBold = bold.extend((parent) => ({
 | `inputRules` | `{ match, handler }[]` | markdown-like shortcuts while typing |
 | `handleDOMEvents` | `{ keydown?, beforeinput?, input? }` | raw events, run first |
 | `filterTransaction` | `(tr, state) => boolean` | veto changes |
-| `appendTransaction` | `(trs, old, new) => tr \| null` | follow-up changes |
+| `appendTransaction` | `(trs, old, new, ctx) => tr \| null` | follow-up changes |
 | `normalize` | `([node, path], tr, ctx) => void` | keep invariants |
 | `parseHTML` | `ParseRule[]` | HTML → model |
 | `renderHTML` | `(node, { options }) => DOMOutputSpec` | model → HTML |

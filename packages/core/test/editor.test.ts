@@ -300,6 +300,24 @@ describe('Editor', () => {
     expect(seen[1]!.meta.origin).toBe('plugin')
   })
 
+  it('appendTransaction gets the plugin context: ctx.editor.createTransaction() starts from newState', () => {
+    const append = definePlugin({
+      name: 'append',
+      options: { mark: '>' },
+      appendTransaction: (trs, _old, newState, ctx) => {
+        if (!trs.some((t) => t.docChanged && t.meta.origin !== 'plugin')) return null
+        const t = ctx.editor.createTransaction()
+        expect(t.doc).toBe(newState.doc)
+        expect(t.dev).toBe(true)
+        t.apply({ type: 'insert_text', path: [0, 0], offset: 0, text: ctx.options.mark })
+        return t
+      },
+    })
+    const ed = createTestEditor({ plugins: [testParagraph, append], doc: doc(el('paragraph', txt('ab'))) })
+    ed.dispatch(insertTextTr(ed, 'x'))
+    expect(ed.state.doc.children[0]!.children).toEqual([txt('>xab')])
+  })
+
   it('emits events only after the tr and all appended trs are committed, in order', () => {
     const append = definePlugin({
       name: 'append',

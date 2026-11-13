@@ -234,7 +234,16 @@ export interface PluginSpec<
   inputRules?: InputRule<PluginContext<O, S, C, T>>[]
   handleDOMEvents?: Partial<Record<DOMEventName, (event: Event, ctx: PluginContext<O, S, C, T>) => boolean>>
   filterTransaction?: (tr: Transaction, state: EditorState) => boolean
-  appendTransaction?: (trs: Transaction[], oldState: EditorState, newState: EditorState) => Transaction | null
+  /**
+   * A follow-up tr after `trs` were applied, or null. `newState` is the editor's state by then, so
+   * `ctx.editor.createTransaction()` starts from it (with the editor's dev mode).
+   */
+  appendTransaction?: (
+    trs: Transaction[],
+    oldState: EditorState,
+    newState: EditorState,
+    ctx: PluginContext<O, S, C, T>,
+  ) => Transaction | null
   /**
    * Fixes one entry of a changed doc (edits go on `tr`). On load (the constructor, `setContent`) it
    * is called for every entry; after an edit, only for the elements whose content the tr changed,
