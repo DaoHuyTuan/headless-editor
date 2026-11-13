@@ -11,6 +11,7 @@
     "e2e:webkit": "playwright test --project=webkit"
   },
   "dependencies": {
+    "@penline/blockquote": "workspace:*",
     "@penline/bold": "workspace:*",
     "@penline/code-block": "workspace:*",
     "@penline/core": "workspace:*",

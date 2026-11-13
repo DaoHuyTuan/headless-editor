@@ -11,6 +11,7 @@ export type StoryId =
   | 'customImage'
   | 'mention'
   | 'codeBlock'
+  | 'blockquote'
 
 export interface Story {
   id: StoryId
@@ -74,6 +75,23 @@ const codeBlockDoc: Doc = {
       children: [{ text: 'function greet(name) {\n  return `Hello, ${name}!`\n}', marks: [] }],
     },
     { id: 'outro', type: 'paragraph', data: {}, children: [{ text: 'after', marks: [] }] },
+  ],
+}
+
+const blockquoteDoc: Doc = {
+  type: 'doc',
+  children: [
+    { id: 'bq-intro', type: 'paragraph', data: {}, children: [{ text: 'Type "> " at the start of a paragraph, or press Mod-Shift-B.', marks: [] }] },
+    {
+      id: 'bq',
+      type: 'blockquote',
+      data: {},
+      children: [
+        { id: 'bq-1', type: 'paragraph', data: {}, children: [{ text: 'A quote with', marks: [] }] },
+        { id: 'bq-2', type: 'paragraph', data: {}, children: [{ text: 'two paragraphs.', marks: [] }] },
+      ],
+    },
+    { id: 'bq-outro', type: 'paragraph', data: {}, children: [{ text: 'after', marks: [] }] },
   ],
 }
 
@@ -164,6 +182,14 @@ export const stories: readonly Story[] = [
     title: 'Code block',
     description: 'Type inside the snippet; Enter inserts a newline within the block.',
     content: codeBlockDoc,
+  },
+  {
+    id: 'blockquote',
+    group: 'Blockquote',
+    slug: 'quote',
+    title: 'Blockquote',
+    description: "Type '> ' to quote a paragraph; Enter in an empty quote paragraph and Backspace at its start leave the quote.",
+    content: blockquoteDoc,
   },
 ]
 
