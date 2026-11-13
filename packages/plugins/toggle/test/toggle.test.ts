@@ -5,6 +5,8 @@ import { createTestEditor, doc, el, sel, txt } from '@penline/core/testing'
 import { bold } from '@penline/bold'
 import { codeBlock } from '@penline/code-block'
 import { paragraph } from '@penline/paragraph'
+import { blockquote } from '@penline/blockquote'
+import { lists } from '@penline/list'
 import { toggle, toggleBody, togglePlugins, toggleSummary } from '../src/index'
 
 const p = (s = '', ...marks: string[]) => el('paragraph', txt(s, ...marks))
@@ -562,6 +564,55 @@ function paste(ed: Ed, data: Record<string, string>) {
   const dataTransfer = { getData: (t: string) => data[t] ?? '' } as unknown as DataTransfer
   return ed.handleIntent({ inputType: 'insertFromPaste', data: null, range: mainRange(ed.state.selection!), dataTransfer })
 }
+
+describe('<details> without a leading <summary> (setContent and paste)', () => {
+  const setupRich = () =>
+    createTestEditor({ plugins: [paragraph, bold, codeBlock, blockquote, ...lists, ...togglePlugins], doc: doc(p('')), selection: caret([0, 0], 0) })
+  /** The doc's blocks after `setContent(html)`, and after pasting `html` into an empty paragraph (the same). */
+  const both = (html: string) => {
+    const a = setupRich()
+    a.setContent(html)
+    const b = setupRich()
+    paste(b as unknown as Ed, { 'text/html': html })
+    const set = shape(a as unknown as Ed)
+    expect(shape(b as unknown as Ed)).toEqual(set)
+    return set
+  }
+
+  it('no summary: an empty summary, every block in the body', () => {
+    expect(both('<details><p>a</p><p>b</p></details>')).toEqual([
+      'toggle[closed](toggleSummary(""), toggleBody(paragraph("a"), paragraph("b")))',
+    ])
+  })
+
+  it('no summary, loose text: the text goes in the body', () => {
+    expect(both('<details open>loose</details>')).toEqual(['toggle(toggleSummary(""), toggleBody(paragraph("loose")))'])
+  })
+
+  it('no summary, a list first: the list stays whole in the body', () => {
+    expect(both('<details open><ul><li>a</li><li>b</li></ul><p>c</p></details>')).toEqual([
+      'toggle(toggleSummary(""), toggleBody(bulletList(listItem(paragraph("a")), listItem(paragraph("b"))), paragraph("c")))',
+    ])
+  })
+
+  it('no summary, a quote first: the quote stays whole in the body', () => {
+    expect(both('<details open><blockquote><p>q</p></blockquote></details>')).toEqual([
+      'toggle(toggleSummary(""), toggleBody(blockquote(paragraph("q"))))',
+    ])
+  })
+
+  it('a summary after a block: it is the summary, the block goes in the body', () => {
+    expect(both('<details open><p>a</p><summary>s</summary><p>b</p></details>')).toEqual([
+      'toggle(toggleSummary("s"), toggleBody(paragraph("a"), paragraph("b")))',
+    ])
+  })
+
+  it('two summaries: the first is the summary, the second a nested (open) toggle; the blocks after it stay in the body', () => {
+    expect(both('<details open><summary>s</summary><p>a</p><summary>t</summary><p>b</p></details>')).toEqual([
+      'toggle(toggleSummary("s"), toggleBody(paragraph("a"), toggle(toggleSummary("t"), toggleBody(paragraph(""))), paragraph("b")))',
+    ])
+  })
+})
 
 describe('paste', () => {
   it('pastes <details> HTML from another app as a toggle', () => {

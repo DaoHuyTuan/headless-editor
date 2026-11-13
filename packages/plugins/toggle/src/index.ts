@@ -527,6 +527,26 @@ function pasteIntoSummary(intent: InputIntent, ctx: Ctx): boolean {
 
 // ---- HTML ----
 
+/**
+ * Puts the first `<summary>` of a parsed `<details>` first, or a new empty one there when it has none
+ * (other apps write blocks or text before it, or no summary at all), so the content rule never makes
+ * a summary from the first block. Every later `<summary>` becomes a `<details>` of its own, in place
+ * (a nested toggle in the body, as a stray summary is), so the blocks after it stay in the body. The
+ * rest is the core's: the blocks after the summary go in one body. The element comes from the
+ * throwaway document the HTML was parsed into.
+ */
+function summaryFirst(el: HTMLElement): void {
+  const [summary, ...extra] = Array.from(el.children).filter((c) => c.localName === 'summary')
+  for (const s of extra) {
+    const details = el.ownerDocument.createElement('details')
+    details.setAttribute('open', '')
+    s.replaceWith(details)
+    details.appendChild(s)
+  }
+  if (summary && el.firstChild === summary) return
+  el.insertBefore(summary ?? el.ownerDocument.createElement('summary'), el.firstChild)
+}
+
 // ---- plugins ----
 
 /**
@@ -665,7 +685,10 @@ export const toggle = definePlugin({
       tag: 'details',
       // Blocks written directly after the summary (other apps) are placed in one body by the core's
       // content rule, which joins each misfit block to the body before it.
-      getData: (el) => ({ open: el.hasAttribute('open') }),
+      getData: (el) => {
+        summaryFirst(el)
+        return { open: el.hasAttribute('open') }
+      },
     },
   ],
   renderHTML: (node, { options }) => [

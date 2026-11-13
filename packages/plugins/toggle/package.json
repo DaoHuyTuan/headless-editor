@@ -67,7 +67,9 @@
     }
   },
   "devDependencies": {
+    "@penline/blockquote": "workspace:*",
     "@penline/bold": "workspace:*",
+    "@penline/list": "workspace:*",
     "@penline/paragraph": "workspace:*",
     "@penline/code-block": "workspace:*",
     "@penline/react": "workspace:*",

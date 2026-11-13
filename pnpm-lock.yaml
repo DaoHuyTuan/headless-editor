@@ -464,6 +464,9 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
     devDependencies:
+      '@penline/blockquote':
+        specifier: workspace:*
+        version: link:../blockquote
       '@penline/bold':
         specifier: workspace:*
         version: link:../bold
@@ -473,6 +476,9 @@ importers:
       '@penline/core':
         specifier: workspace:*
         version: link:../../core
+      '@penline/list':
+        specifier: workspace:*
+        version: link:../list
       '@penline/paragraph':
         specifier: workspace:*
         version: link:../paragraph
