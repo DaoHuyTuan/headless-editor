@@ -290,7 +290,7 @@ function fixContent(tr: Transaction, parent: ElementNode | null, path: Path, chi
         wrap(tr, path, i, end - i + 1, chain)
         return true
       }
-      if (appendToPrevious(tr, children, path, i, end - i + 1)) return true
+      if (appendToPrevious(tr, state, children, path, i, end - i + 1)) return true
     } else {
       const type = (c as ElementNode).type
       const fill = state.fillBefore([type], false, known)
@@ -300,7 +300,7 @@ function fixContent(tr: Transaction, parent: ElementNode | null, path: Path, chi
         wrap(tr, path, i, 1, wrappers)
         return true
       }
-      if (appendToPrevious(tr, children, path, i, 1)) return true
+      if (appendToPrevious(tr, state, children, path, i, 1)) return true
       // A textblock is unwrapped only where its inline content can be wrapped again: elsewhere its
       // text would have nowhere to go (a second summary in a toggle), so it is dropped, which keeps it.
       const atom = registry.node(type)!.atom
@@ -350,12 +350,21 @@ function insertFilled(tr: Transaction, parent: Path, i: number, types: string[])
  * Moves the `count` children from `i` of the element (or doc) at `path` to the end of child
  * `i - 1` when that is a known non-atom container whose content, after its last child, takes them:
  * a block that fits there or fits once wrapped (`findWrapping`; the container's own content rule
- * wraps it next), an inline run, or a textblock, whose inline content can be wrapped there
- * (`inlineWrapping`; a textblock that does not fit is unwrapped there and its content rewrapped,
- * marks kept). Returns whether it moved them. Moved nodes only go deeper and fit (or are unwrapped
- * into what fits) where they land, so no other fix moves them back.
+ * wraps it next), an inline run whose inline content can be wrapped there (`inlineWrapping`), or a
+ * textblock that cannot be unwrapped in place cleanly (`state`, the content state at `i`, wraps
+ * inline content in no textblock, or only inside other wrappers) while the container's end wraps
+ * inline content: it is unwrapped there and its content rewrapped, marks kept. Returns whether it
+ * moved them. Moved nodes only go deeper and fit (or are unwrapped into what fits) where they land,
+ * so no other fix moves them back.
  */
-function appendToPrevious(tr: Transaction, children: Node[], path: Path, i: number, count: number): boolean {
+function appendToPrevious(
+  tr: Transaction,
+  state: ContentMatch,
+  children: Node[],
+  path: Path,
+  i: number,
+  count: number,
+): boolean {
   const { registry } = tr
   const prev = children[i - 1]
   if (!prev || !isElement(prev) || isOpaque(prev, registry) || holdsInline(prev.type, registry)) return false
@@ -368,7 +377,9 @@ function appendToPrevious(tr: Transaction, children: Node[], path: Path, i: numb
     ? !!inlineWrapping(end, registry)
     : !!matchChild(end, c, registry) ||
       !!end.findWrapping((c as ElementNode).type) ||
-      (registry.isTextblock((c as ElementNode).type) && !!inlineWrapping(end, registry))
+      (registry.isTextblock((c as ElementNode).type) &&
+        (inlineWrapping(state, registry)?.length ?? 0) !== 1 &&
+        !!inlineWrapping(end, registry))
   if (!takes) return false
   for (let k = 0; k < count; k++) {
     tr.apply({ type: 'move_node', path: [...path, i], newPath: [...path, i - 1, kids.length + k] })

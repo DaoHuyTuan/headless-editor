@@ -133,6 +133,38 @@ describe('the content rule loses no text', () => {
     )
   })
 
+  describe('a misfit textblock that can be unwrapped in place stays at its level (not pulled into the previous container)', () => {
+    // Without `card` and `solo`, nothing wraps a head: only unwrapping it keeps its content.
+    const bare = plugins.filter((pl) => pl.name !== 'card' && pl.name !== 'solo')
+    const load = (d: Doc) => stripIds(createTestEditor({ plugins: bare, doc: d }).getJSON())
+    const bt = () => el('head', txt('t', 'bold'))
+
+    it('K: after a quote at the root', () => {
+      watch()
+      expect(load(doc(el('quote', p('a')), bt()))).toEqual(stripIds(doc(el('quote', p('a')), p(txt('t', 'bold')))))
+    })
+
+    it('L: after a quote inside a quote', () => {
+      watch()
+      expect(load(doc(el('quote', el('quote', p('a')), bt())))).toEqual(
+        stripIds(doc(el('quote', el('quote', p('a')), p(txt('t', 'bold'))))),
+      )
+    })
+
+    it('M: after a list at the root', () => {
+      watch()
+      expect(load(doc(el('bulletList', el('listItem', p('a'))), bt()))).toEqual(
+        stripIds(doc(el('bulletList', el('listItem', p('a'))), p(txt('t', 'bold')))),
+      )
+    })
+
+    it('N: after a quote in a table cell', () => {
+      watch()
+      const cell = (...c: ElementNode[]) => doc(el('table', el('tableRow', el('tableCell', ...c))))
+      expect(load(cell(el('quote', p('a')), bt()))).toEqual(stripIds(cell(el('quote', p('a')), p(txt('t', 'bold')))))
+    })
+  })
+
   it('a textblock after a toggle body that takes inline content joins the body, marks kept', () => {
     watch()
     // Without `card` and `solo`, nothing in the body can wrap a head: it joins as inline content, rewrapped there.
