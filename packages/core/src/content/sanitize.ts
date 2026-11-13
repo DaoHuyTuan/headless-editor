@@ -4,7 +4,8 @@ import { isText } from '../model/node'
 import type { ElementNode, Mark, Node, TextNode } from '../model/types'
 import type { Registry } from '../plugin/registry'
 import type { ContentMatch } from '../schema/content-match'
-import { inlineWrapping, isBlock, matchChild, wrapChain } from '../schema/validate'
+import { repairBlocks } from '../normalize'
+import { fits, inlineWrapping, isBlock, matchChild, missingContent, wrapChain } from '../schema/validate'
 import type { Fragment } from '../transaction/fragment'
 
 export function defaultBlock(registry: Registry, children: Node[]): ElementNode {
@@ -80,7 +81,9 @@ function wrapInlineRuns(type: string, children: Node[], registry: Registry, fix:
  * the result is either all inline content or all blocks (inline runs beside blocks are wrapped into
  * default blocks). At every depth, inline runs in a container are wrapped into the textblock its
  * content expects there, an empty textblock gets an empty text and an empty container the content
- * its schema requires. What `coerceDoc` drops goes to `onDrop`; without it, one warning sums it all up.
+ * its schema requires; a container whose children still do not match its content is repaired by the
+ * core rules (`repairBlocks`: no text is lost). What `coerceDoc` drops goes to `onDrop`; without it,
+ * one warning sums it all up.
  */
 export function sanitizeFragment(raw: unknown[], registry: Registry, onDrop?: DropHandler): Fragment {
   const drops = onDrop ? null : dropCollector()
@@ -105,9 +108,25 @@ export function sanitizeFragment(raw: unknown[], registry: Registry, onDrop?: Dr
   for (const n of nodes) {
     if (isBlock(n, registry)) {
       flush()
-      out.push(fix(n))
+      const fixed = fix(n)
+      // A container whose children still do not match its content (a foreign `<details>` holding
+      // loose paragraphs) is repaired by the core rules, so it can be inserted (`repairBlocks`).
+      if (shapeFits(fixed, registry)) out.push(fixed)
+      else out.push(...repairBlocks([fixed], registry))
     } else run.push(n)
   }
   flush()
   return out
+}
+
+/**
+ * Whether the children of every known non-atom container in `node` match its content expression,
+ * or only lack a head or a tail (`missingContent`: an open slice edge, which the fitter completes).
+ * Textblocks are left to the insert and to normalization, as before.
+ */
+function shapeFits(node: Node, registry: Registry): boolean {
+  if (isText(node) || !registry.contentMatch(node.type) || registry.isTextblock(node.type)) return true
+  const kids = node.children ?? []
+  const ok = fits(registry, node.type, kids) || missingContent(registry, node.type, kids) !== null
+  return ok && kids.every((k) => shapeFits(k, registry))
 }

@@ -4,15 +4,15 @@ import { createId } from './model/id'
 import { getNode, isElement, isText, sameMarkSet } from './model/node'
 import { nextPath } from './model/path'
 import { createSelection } from './model/selection'
-import type { ElementNode, Mark, Node, Path, Point, TextNode } from './model/types'
+import type { Doc, ElementNode, Mark, Node, Path, Point, TextNode } from './model/types'
 import { transformPath } from './ops/transform'
 import type { Registry } from './plugin/registry'
 import type { AnyPlugin, PluginContext } from './plugin/types'
 import type { ContentMatch } from './schema/content-match'
-import { inlineWrapping, matchChild } from './schema/validate'
+import { childrenAt, fits, inlineWrapping, matchChild, typeAt } from './schema/validate'
 import { splitBlockAt } from './transaction/text'
 import { touchedElements, touchedRoot } from './transaction/touched'
-import type { Transaction } from './transaction/transaction'
+import { Transaction } from './transaction/transaction'
 
 const MAX_PASSES = 100
 const MAX_CORE_FIXES_PER_PASS = 1_000_000
@@ -46,6 +46,24 @@ export function normalize(tr: Transaction, getContext: (plugin: AnyPlugin) => Pl
     runPluginHooks(tr, getContext)
     if (tr.ops.length === before) return
   }
+}
+
+/**
+ * `blocks` (the top level of a fragment, not in a doc) with the core rules applied inside them, as
+ * normalization would apply them once inserted: a pasted container whose children do not match its
+ * content is repaired, losing no text (a text that fits nowhere inside it is lifted out after it, so
+ * the result can hold more blocks). The top level itself is not checked: where it goes decides
+ * what fits there. Plugin hooks do not run (the content is not in the editor yet).
+ */
+export function repairBlocks(blocks: readonly Node[], registry: Registry): Node[] {
+  const doc = { type: 'doc', children: blocks as Node[] } as Doc
+  const tr = new Transaction({ doc, selection: null, storedMarks: null, pluginStates: new Map() }, registry)
+  const options: OptionsLookup = (plugin) => plugin.spec.options ?? {}
+  const check: Check = (node) => node !== null
+  for (let fixes = 0; fixOne(tr, options, check); fixes++) {
+    if (fixes >= MAX_CORE_FIXES_PER_PASS) throw new Error('Normalization did not converge')
+  }
+  return tr.doc.children as Node[]
 }
 
 function runPluginHooks(tr: Transaction, getContext: (plugin: AnyPlugin) => PluginContext<any, any>): void {
@@ -229,10 +247,14 @@ const isKnown = (type: string, registry: Registry) => type === 'text' || !!regis
  * 1. a run of inline content is wrapped into a textblock (the position's default type, or the
  *    default block inside the wrappers it needs); 2. a block that fits once some nodes are inserted
  *    before it gets them (`fillBefore`); 3. a block that fits inside wrappers is wrapped
- *    (`findWrapping`); 4. a non-atom block is unwrapped; 5. an atom block is hoisted out of its
- *    container; 6. anything else is dropped, its text kept as a default block where one fits (logged
- *    in dev; unreachable with known plugins). Content that fits but is incomplete gets what it
- *    lacks appended (`fillBefore` to the end), so an empty container is filled and never gets a text.
+ *    (`findWrapping`); 3b. a block or an inline run that the previous sibling, a container, takes at
+ *    its end (as it is, or wrapped there) moves into it (`appendToPrevious`: a paragraph after a
+ *    toggle's body joins the body); 4. a non-atom block is unwrapped, except a textblock whose inline
+ *    content could not be wrapped here either; 5. an atom block is hoisted out of its container;
+ *    6. anything else is dropped, its text kept in a default block here or, when none fits here,
+ *    right after the nearest ancestor taking one (`drop`; spec §2: no silent data loss). Content
+ *    that fits but is incomplete gets what it lacks appended (`fillBefore` to the end), so an empty
+ *    container is filled and never gets a text.
  * Returns whether it made a fix.
  */
 function fixContent(tr: Transaction, parent: ElementNode | null, path: Path, children: Node[], options: OptionsLookup): boolean {
@@ -247,13 +269,14 @@ function fixContent(tr: Transaction, parent: ElementNode | null, path: Path, chi
       continue
     }
     if (isInlineContent(c, registry)) {
+      let end = i
+      while (end + 1 < children.length && isInlineContent(children[end + 1]!, registry)) end++
       const chain = inlineWrapping(state, registry)
       if (chain) {
-        let end = i
-        while (end + 1 < children.length && isInlineContent(children[end + 1]!, registry)) end++
         wrap(tr, path, i, end - i + 1, chain)
         return true
       }
+      if (appendToPrevious(tr, children, path, i, end - i + 1)) return true
     } else {
       const type = (c as ElementNode).type
       const fill = state.fillBefore([type], false, known)
@@ -263,11 +286,15 @@ function fixContent(tr: Transaction, parent: ElementNode | null, path: Path, chi
         wrap(tr, path, i, 1, wrappers)
         return true
       }
-      if (!registry.node(type)!.atom) {
+      if (appendToPrevious(tr, children, path, i, 1)) return true
+      // A textblock is unwrapped only where its inline content can be wrapped again: elsewhere its
+      // text would have nowhere to go (a second summary in a toggle), so it is dropped, which keeps it.
+      const atom = registry.node(type)!.atom
+      if (!atom && (!registry.isTextblock(type) || inlineWrapping(state, registry))) {
         unwrap(tr, c as ElementNode, [...path, i])
         return true
       }
-      if (parent) {
+      if (atom && parent) {
         hoist(tr, parent, path, i)
         return true
       }
@@ -306,21 +333,77 @@ function insertFilled(tr: Transaction, parent: Path, i: number, types: string[])
 }
 
 /**
- * Removes child `i` of `parent` (at `path`), which fits nowhere: its text, when it has some, is
- * put in its place in a default block if one fits there. Logged in dev.
+ * Moves the `count` children from `i` of the element (or doc) at `path` to the end of child
+ * `i - 1` when that is a known non-atom container whose content, after its last child, takes them:
+ * a block that fits there or fits once wrapped (`findWrapping`; the container's own content rule
+ * wraps it next), an inline run that can be wrapped there (`inlineWrapping`). Returns whether it
+ * moved them. Moved nodes only go deeper and fit where they land, so no other fix moves them back.
+ */
+function appendToPrevious(tr: Transaction, children: Node[], path: Path, i: number, count: number): boolean {
+  const { registry } = tr
+  const prev = children[i - 1]
+  if (!prev || !isElement(prev) || isOpaque(prev, registry) || holdsInline(prev.type, registry)) return false
+  let end: ContentMatch | null = registry.contentMatch(prev.type) ?? null
+  const kids = prev.children ?? []
+  for (let k = 0; end && k < kids.length; k++) end = matchChild(end, kids[k]!, registry)
+  if (!end) return false
+  const c = children[i]!
+  const takes = isInlineContent(c, registry)
+    ? !!inlineWrapping(end, registry)
+    : !!matchChild(end, c, registry) || !!end.findWrapping((c as ElementNode).type)
+  if (!takes) return false
+  for (let k = 0; k < count; k++) {
+    tr.apply({ type: 'move_node', path: [...path, i], newPath: [...path, i - 1, kids.length + k] })
+  }
+  return true
+}
+
+/**
+ * Removes child `i` of `parent` (at `path`), which fits nowhere. Its text, when it has some, is
+ * kept in a default block (spec §2: dropping is a last resort, texts are lifted out first): in its
+ * place if one fits there, else right after the nearest ancestor whose parent takes one there
+ * (`liftTarget`). Only a drop that loses something (an element with no text, or a text with
+ * nowhere to go) is logged in dev.
  */
 function drop(tr: Transaction, state: ContentMatch, parent: ElementNode | null, path: Path, i: number, options: OptionsLookup): void {
   const { registry } = tr
   const node = getNode(tr.doc, [...path, i]) as Node
-  if (tr.dev) {
+  const text = nodeText(node, registry, options)
+  const block = (): ElementNode => ({ id: createId(), type: registry.defaultBlock, data: {}, children: [{ text, marks: [] }] })
+  if (text && state.matchType(registry.defaultBlock)) {
+    tr.insertNode([...path, i], block())
+    tr.removeNode([...path, i + 1])
+    return
+  }
+  const lift = text ? liftTarget(tr, path) : null
+  if (lift) tr.insertNode(lift, block())
+  else if (tr.dev) {
     const what = isText(node) ? 'text' : `"${node.type}" node`
     console.warn(`@penline/core: normalization dropped a ${what} that fits nowhere in "${parent ? parent.type : 'doc'}"`)
   }
-  const text = nodeText(node, registry, options)
-  if (text && state.matchType(registry.defaultBlock)) {
-    tr.insertNode([...path, i], { id: createId(), type: registry.defaultBlock, data: {}, children: [{ text, marks: [] }] })
-    tr.removeNode([...path, i + 1])
-  } else tr.removeNode([...path, i])
+  tr.removeNode([...path, i])
+}
+
+/**
+ * Where a default block goes right after the nearest ancestor of the element at `path` (itself
+ * included) whose parent takes one there: that parent's content stays valid, or, when it is not
+ * valid yet (other fixes pending), the block fits after the children before it. Null when none does.
+ */
+function liftTarget(tr: Transaction, path: Path): Path | null {
+  const { registry } = tr
+  const block: Node = { id: '', type: registry.defaultBlock, data: {}, children: [] }
+  for (let depth = path.length; depth > 0; depth--) {
+    const parent = path.slice(0, depth - 1)
+    const index = path[depth - 1]! + 1
+    const owner = typeAt(tr.doc, parent)
+    const kids = childrenAt(tr.doc, parent)
+    if (fits(registry, owner, [...kids.slice(0, index), block, ...kids.slice(index)])) return [...parent, index]
+    if (fits(registry, owner, kids)) continue
+    let state: ContentMatch | null = registry.contentMatch(owner) ?? null
+    for (let k = 0; state && k < index; k++) state = matchChild(state, kids[k]!, registry)
+    if (state?.matchType(registry.defaultBlock)) return [...parent, index]
+  }
+  return null
 }
 
 /** Every `\n` in the editable texts of `node`, in document order (inside non-atom inline elements too, not in opaque ones). */
