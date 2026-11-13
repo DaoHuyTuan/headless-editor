@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
-import { mainRange, toRange } from '@penline/core'
+import { mainRange, nodeSelection, toRange } from '@penline/core'
 import { FRAGMENT_MIME, serializeForClipboard } from '@penline/core/internal'
-import { sel } from '@penline/core/testing'
+import { el, sel } from '@penline/core/testing'
 import { liftListItem, sinkListItem, splitListItem, toggleList } from '../src/index'
 import { caret, carets, docOf, li, p, setup, shape, ul } from './helpers'
 
@@ -30,6 +30,15 @@ describe('explicit range and forEachRange semantics', () => {
     ed.dispatch(tr)
     expect(shape(ed.state.doc as never)).toEqual(shape(docOf(ul(li(p('a'), ul(li(p('b'))))))))
     expect(ed.state.selection).toEqual(caret([0, 0, 1, 0, 0, 0], 1))
+  })
+
+  it('a node selection in a sunk item stays a node selection of the moved node', () => {
+    const atom = el('mystery')
+    const { ed } = setup(docOf(ul(li(p('a')), li(p('b'), atom))))
+    ed.dispatch(ed.createTransaction().setSelection(nodeSelection(ed.state.doc, ed.registry, [0, 1, 1])))
+    expect(ed.commands.sinkListItem()).toBe(true)
+    expect(shape(ed.state.doc as never)).toEqual(shape(docOf(ul(li(p('a'), ul(li(p('b'), atom)))))))
+    expect(mainRange(ed.state.selection!).node).toEqual([0, 0, 1, 0, 1])
   })
 
   it('two carets in one item sink it once', () => {

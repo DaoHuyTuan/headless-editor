@@ -31,10 +31,8 @@ import {
   mergeAttrs,
   nextPath,
   parentPath,
-  single,
   toRange,
   type Transaction,
-  transformPoint,
   type Command,
   type Data,
   type DeepReadonly,
@@ -50,7 +48,7 @@ import {
   type Registry,
   type SelectionRange,
 } from '@penline/core'
-import { applyOp, blockAt, blockRange, childrenAt, deepEqualJson, typeAt, validContent, validNode } from '@penline/core/internal'
+import { applyOp, blockAt, blockRange, childrenAt, deepEqualJson, mapSince, runStep, typeAt, validAt, validNode } from '@penline/core/internal'
 
 export const BULLET_LIST = 'bulletList'
 export const ORDERED_LIST = 'orderedList'
@@ -167,23 +165,15 @@ function commit(tr: Transaction, plan: Plan, parent: Path, from: number, to: num
   if (!plan.ok || plan.ops.length === 0) return false
   const { registry } = tr
   const kids = childrenAt(plan.doc, parent)
-  if (!validContent(registry, typeAt(plan.doc, parent), kids)) return false
+  if (!validAt(plan.doc, registry, parent)) return false
   for (let i = from; i < to; i++) if (!kids[i] || !validNode(kids[i]!, registry)) return false
   for (const op of plan.ops) tr.apply(op)
   return tr.rejected === null
 }
 
-/** `range` mapped through `ops` (null when a point was removed). */
-function mapThrough(range: SelectionRange, ops: readonly Operation[]): SelectionRange | null {
-  let anchor: Point | null = range.anchor
-  let focus: Point | null = range.focus
-  for (const op of ops) {
-    if (op.type === 'set_selection') continue
-    if (anchor) anchor = transformPoint(anchor, op)
-    if (focus) focus = transformPoint(focus, op)
-  }
-  return anchor && focus ? { anchor, focus } : null
-}
+/** `range` mapped through the ops `commit` just applied (the plan's, the last ones of `tr`). */
+const mapCommitted = (tr: Transaction, plan: Plan, range: SelectionRange): SelectionRange | null =>
+  mapSince(tr, range, tr.ops.length - plan.ops.length)
 
 // ---- locating items ----
 
@@ -241,54 +231,15 @@ function inItem(tr: Transaction): boolean {
   return !!tr.selection && tr.selection.ranges.some((r) => itemsAt(tr.doc, tr.registry, r) !== null)
 }
 
-// ---- running steps (runStep semantics) ----
-
-/** Index of the range of the selection that overlaps or touches `target`: the main one if it does, else the first; else main. */
-function touchedIndex(ranges: readonly SelectionRange[], main: number, target: SelectionRange): number {
-  const t = toRange(target)
-  const touches = (r: SelectionRange) => {
-    const a = toRange(r)
-    return comparePoint(a.start, t.end) <= 0 && comparePoint(t.start, a.end) <= 0
-  }
-  if (touches(ranges[main]!)) return main
-  const i = ranges.findIndex(touches)
-  return i >= 0 ? i : main
-}
+// ---- running steps ----
 
 /**
- * Runs a per-range `step` the way the core's editing methods do: with no `range`, at every selection
- * range through `forEachRange` (one tr, one final selection); with `range`, only there (the
- * selection range it touches, else the main one, becomes the result; the others are mapped).
- * Inside a `forEachRange` callback it acts at `range` only and leaves the selection to the run; a
- * call without `range` there throws in dev mode and does nothing otherwise. True when a step did
- * something.
+ * Runs a per-range `step` through the core's `runStep`, the way the core's editing methods do:
+ * with no `range`, at every selection range (one tr, one final selection); with `range`, only
+ * there. True when a step did something.
  */
 export function runSteps(tr: Transaction, range: SelectionRange | undefined, step: Step): boolean {
-  if (tr.inForEachRange) {
-    if (!range) {
-      if (tr.dev) throw new Error('Inside forEachRange, pass the callback range to list commands')
-      return false
-    }
-    return step(tr, range) !== false
-  }
-  const sel = tr.selection
-  if (!sel) {
-    if (!range) return false
-    const out = step(tr, range)
-    if (out === false) return false
-    if (out) tr.setSelection(single(out))
-    return true
-  }
-  let did = false
-  const index = range ? touchedIndex(sel.ranges, sel.main, range) : -1
-  tr.forEachRange((r, _t, i) => {
-    if (range && i !== index) return r
-    const out = step(tr, range ?? r)
-    if (out === false) return r
-    did = true
-    return out
-  })
-  return did
+  return runStep(tr, range, (r) => step(tr, r))
 }
 
 // ---- wrap / convert ----
@@ -314,7 +265,7 @@ function wrapStep(listType: string, data: Data, itemData: Data, done: Set<string
     })
     if (!commit(tr, plan, br.parent, br.start, br.start + 1)) return false
     for (const b of blocks) done.add((b as ReadElement).id)
-    return mapThrough(r, plan.ops)
+    return mapCommitted(tr, plan, r)
   }
 }
 
@@ -348,7 +299,7 @@ function convertList(tr: Transaction, r: SelectionRange, found: ItemRange, listT
   const at = L[L.length - 1]!
   if (!commit(tr, plan, parentPath(L), at, at + 1)) return false
   done.add(list.id)
-  return mapThrough(r, plan.ops)
+  return mapCommitted(tr, plan, r)
 }
 
 /**
@@ -410,7 +361,7 @@ function sinkStep(done: Set<string>): Step {
     for (let k = 0; k < e - s; k++) plan.move([...A, s], [...sub, base + k])
     if (!commit(tr, plan, A, s - 1, s)) return false
     for (const id of ids) done.add(id)
-    return mapThrough(r, plan.ops)
+    return mapCommitted(tr, plan, r)
   }
 }
 
@@ -486,7 +437,7 @@ function liftStep(done: Set<string>): Step {
     }
     if (!commit(tr, plan, ...scope)) return false
     for (const id of ids) done.add(id)
-    return mapThrough(r, plan.ops)
+    return mapCommitted(tr, plan, r)
   }
 }
 
@@ -535,7 +486,7 @@ function splitStep(done: Set<string>): Step {
     const from = tr.ops.length
     if (!isCollapsed(r)) {
       tr.deleteRange(r)
-      point = mapThrough(caret(start), tr.ops.slice(from))?.anchor ?? start
+      point = mapSince(tr, caret(start), from)?.anchor ?? start
     }
     const deleted = tr.ops.length > from
     const at = itemTextblock(tr.doc, tr.registry, point)
@@ -556,7 +507,7 @@ function splitStep(done: Set<string>): Step {
       plan.split(at.item, index, { id: createId(), type: item.type, data })
       const i = at.item[at.item.length - 1]!
       if (!commit(tr, plan, parentPath(at.item), i, i + 2)) return deleted ? caret(point) : false
-      return mapThrough(caret(point), plan.ops)
+      return mapCommitted(tr, plan, caret(point))
     }
     const typesAfter = item.type === TASK_ITEM ? [{ type: TASK_ITEM, data: { checked: false } }, null] : undefined
     const out = tr.split(point, 2, typesAfter)
