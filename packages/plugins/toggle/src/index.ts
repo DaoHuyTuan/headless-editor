@@ -527,33 +527,6 @@ function pasteIntoSummary(intent: InputIntent, ctx: Ctx): boolean {
 
 // ---- HTML ----
 
-const isTag = (n: globalThis.Node, tag: string): n is HTMLElement =>
-  n.nodeType === 1 && (n as HTMLElement).tagName.toLowerCase() === tag
-
-/**
- * Puts every child of a parsed `<details>` except its first `<summary>` into one body `<div>` (an
- * existing one, or a new one), in order. Other apps write the blocks directly after the summary, and
- * the schema places only the first of them (the toggle takes a single body). The element comes from
- * the throwaway document the HTML was parsed into.
- *
- * TEMPORARY: works around a core gap (the content rule wraps the first misfit block after the
- * summary into a body and drops the text of the next ones). Remove once the core places such runs
- * into the previous wrapper.
- */
-function gatherBody(el: HTMLElement): void {
-  const kids = Array.from(el.childNodes)
-  const summary = kids.find((n) => isTag(n, 'summary'))
-  const existing = kids.find((n): n is HTMLElement => isTag(n, 'div') && n.hasAttribute(BODY_ATTR))
-  const rest = kids.filter((n) => n !== summary && n !== existing)
-  if (rest.every((n) => n.nodeType !== 1 && !(n.nodeType === 3 && (n.nodeValue ?? '').trim()))) return
-  const body = existing ?? el.ownerDocument.createElement('div')
-  body.setAttribute(BODY_ATTR, '')
-  const before = existing ? rest.filter((n) => existing.compareDocumentPosition(n) & 2) : []
-  for (const n of before.reverse()) body.insertBefore(n, body.firstChild)
-  for (const n of rest) if (!before.includes(n)) body.appendChild(n)
-  el.appendChild(body)
-}
-
 // ---- plugins ----
 
 /**
@@ -690,10 +663,9 @@ export const toggle = definePlugin({
   parseHTML: [
     {
       tag: 'details',
-      getData: (el) => {
-        gatherBody(el)
-        return { open: el.hasAttribute('open') }
-      },
+      // Blocks written directly after the summary (other apps) are placed in one body by the core's
+      // content rule, which joins each misfit block to the body before it.
+      getData: (el) => ({ open: el.hasAttribute('open') }),
     },
   ],
   renderHTML: (node, { options }) => [

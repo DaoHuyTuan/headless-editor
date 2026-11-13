@@ -100,6 +100,12 @@ describe('schema', () => {
     ])
   })
 
+  it('parses blocks around a body <div> into that one body, in order (the core content rule)', () => {
+    const ed = setup(doc(p('')))
+    ed.setContent('<details open><summary>T</summary><p>a</p><div data-toggle-body><p>b</p></div><p>c</p></details>')
+    expect(shape(ed)).toEqual(['toggle(toggleSummary("T"), toggleBody(paragraph("a"), paragraph("b"), paragraph("c")))'])
+  })
+
   it('parses loose text in <details> into a body paragraph', () => {
     const ed = setup(doc(p('')))
     ed.setContent('<details open><summary>T</summary>loose <b>text</b></details>')
