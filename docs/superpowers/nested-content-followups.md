@@ -5,17 +5,9 @@ plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed be
 
 ## Before the container plugins (blockquote, list, toggle, table)
 
-- **Consolidate predicates and validity helpers.** `isBlock`/`isBlockNode`/`blockAt`/`blockPathOf`/`blockAncestorOfType`
-  live in sanitize, parse, `content/text`, slice, structure, text, editor and code-block; `childrenOf`/`typeOf`
-  vs `childrenAt`/`typeAt`; `stub` twice; container predicates in `slice.ts` and `node-view.ts`; four validity
-  checks (`validate.isValidDoc`/`fits`, `text.validAt`, `slice.validNode`, `structure.joinable`), not all checking
-  `\n`. Move them into one module (`schema/validate.ts` or a predicates module). One drift already caused a bug.
-- **Touched-set regression tests.** Only `remove_node` is covered; add `move_node`, element `split_node`,
-  `merge_node` and undo/redo cases. The dirty set is load-bearing.
-- **Split `transaction/text.ts`** (~1500 lines): move the placement helpers (`placeBlock`, `insertAbove`,
-  `insertAboveNode`, `acceptsAt`, `fitsWith`, `defaultNodeAt`, `wrapToFit`, `stub`, …) to `transaction/placement.ts`.
-- **Reserve node names** `doc`, `text`, `block`, `inline` (a plugin with one of these names silently changes the
-  schema). Reserving later would be breaking, so do it in the next 0.x.
+Done on `chore/nested-prep`: predicates and validity checks in one module (`schema/predicates.ts`, `schema/validate.ts`),
+touched-set regression tests, `transaction/placement.ts` split out of `text.ts`, reserved node names.
+
 - **Table e2e**: typing in a cell through real DOM input, and `contenteditable` on a `tbody` in real browsers
   (Chromium, WebKit, Firefox manually).
 

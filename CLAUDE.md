@@ -27,7 +27,8 @@ Longer docs:
 - `schema/`: nested content (spec `2026-11-11-nested-content-design.md`).
   - `content-expr.ts`: `parseContentExpr` (the `content` grammar).
   - `content-match.ts`: `compileContent` builds the `ContentMatch` automaton (`matchType`, `validEnd`, `fillBefore`, `findWrapping`).
-  - `validate.ts`: `isValidDoc`, `fits`, `matchChild` (unknown types are wildcards).
+  - `predicates.ts`: the one home of the structural predicates (`isBlock`, `isContainer`, `childrenAt`, `typeAt`, `blockAt`, `blockPathOf`, `blockAncestorOfType`, `stub`); re-exported from `validate.ts`.
+  - `validate.ts`: `isValidDoc`, `fits`, `matchChild` (unknown types are wildcards), and the validity checks (`validContent`, `validAt`, `validNode`, `acceptsAppended`: content, marks and `\n`). Use these, never a local copy.
   - The registry wraps them: `contentMatch`, `isTextblock`, `allowsMark`, `allowsInline`, `isIsolating`, `createAndFill`.
 - `ops/`
   - `types.ts`: invertible ops, including `set_selection`.
@@ -40,6 +41,7 @@ Longer docs:
   - `transaction.ts`: the `Transaction` class. `apply` maps the selection through `mapSelection`, which also re-homes lost ranges.
   - `ranges.ts`: `forEachRange`, `RangeStep`, `flagSwallowed`, `mapRun`.
   - `text.ts`: text editing, following the `runStep` pattern.
+  - `placement.ts`: where a block goes (`placeBlock`, `insertAbove(Node)`, `acceptsAt`, `fitsWith`, `defaultNodeAt`, `wrapToFit`).
   - `marks.ts`: marks (`allHaveMark` decides toggle direction and `isActive`).
   - `fragment.ts`: fragments, paste, inline and block inserts.
   - `structure.ts`: `wrap`, `lift`, `setBlockType`, `split`, `join` and their `can*` checks (valid or no ops).
