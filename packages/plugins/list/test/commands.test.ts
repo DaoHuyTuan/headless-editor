@@ -307,13 +307,32 @@ describe('joining adjacent lists', () => {
   })
 
   it('ordered lists join only with the same start', () => {
-    const { ed } = setup(docOf(ol(1, li(p('a'))), ol(1, li(p('b'))), ol(5, li(p('c')))))
+    const { ed } = setup(docOf(p()))
+    ed.setContent(docOf(ol(1, li(p('a'))), ol(1, li(p('b'))), ol(5, li(p('c')))))
     expect(shape(ed.state.doc as never)).toEqual(shape(docOf(ol(1, li(p('a')), li(p('b'))), ol(5, li(p('c'))))))
   })
 
-  it('adjacent lists of the same type join on load', () => {
+  it('setContent joins adjacent lists; the initial content is kept as given', () => {
     const { ed } = setup(docOf(ul(li(p('a'))), ul(li(p('b')))))
+    expect(ed.state.doc.children.map((b) => b.type)).toEqual(['bulletList', 'bulletList'])
+    ed.setContent('<ul><li>a</li></ul><ul><li>b</li></ul>')
     expect(shape(ed.state.doc as never)).toEqual(shape(docOf(ul(li(p('a')), li(p('b'))))))
+  })
+
+  it('a join deep inside the doc, and several at once', () => {
+    const { ed, intent } = setup(docOf(quote(ul(li(p('a'), ol(1, li(p('b'))), p(), ol(1, li(p('c'))))))), caret([0, 0, 0, 2, 0]))
+    intent('deleteContentBackward')
+    expect(shape(ed.state.doc as never)).toEqual(shape(docOf(quote(ul(li(p('a'), ol(1, li(p('b')), li(p('c')))))))))
+    ed.setContent(docOf(ul(li(p('a'))), ul(li(p('b'))), ul(li(p('c'))), tl(ti(false, p('d'))), tl(ti(true, p('e')))))
+    expect(shape(ed.state.doc as never)).toEqual(shape(docOf(ul(li(p('a')), li(p('b')), li(p('c'))), tl(ti(false, p('d')), ti(true, p('e'))))))
+  })
+
+  it('the join is part of the same undo step', () => {
+    const { ed, intent } = setup(docOf(ul(li(p('a'))), p(), ul(li(p('b')))), caret([1, 0]))
+    intent('deleteContentBackward')
+    ed.commands.undo()
+    expect(shape(ed.state.doc as never)).toEqual(shape(docOf(ul(li(p('a'))), p(), ul(li(p('b'))))))
+    expect(ed.state.selection).toEqual(caret([1, 0]))
   })
 })
 

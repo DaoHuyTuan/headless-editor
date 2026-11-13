@@ -13,9 +13,11 @@
  * the React task item view adds `data-penline-task-item` and `data-checked` on its root. Every plugin
  * merges `options.HTMLAttributes` first. Parts and hooks of the view are @experimental.
  *
- * Adjacent lists of the same type and data always join (a normalize hook on each list type): after
- * any edit, paste or load, so deleting the paragraph between two bullet lists leaves one list. An
- * ordered list with another `start` stays a list of its own.
+ * Adjacent lists of the same type and data join after every edit (an `appendTransaction` on each
+ * list type, in the same undo step): deleting the paragraph between two bullet lists, pasting a list
+ * next to one, or `setContent`, leaves one list. An ordered list with another `start` stays a list of
+ * its own. The editor's initial content is kept as given. Only the levels an edit changed are looked
+ * at, so typing in a large document costs no walk of the whole doc.
  */
 import { z } from 'zod'
 import {
@@ -29,14 +31,15 @@ import {
   mergeAttrs,
   nextPath,
   parentPath,
-  previousPath,
   single,
   toRange,
+  Transaction,
   transformPoint,
   type Command,
   type Data,
   type DeepReadonly,
   type Doc,
+  type EditorState,
   type ElementNode,
   type HTMLAttributes,
   type Node,
@@ -46,7 +49,6 @@ import {
   type Point,
   type Registry,
   type SelectionRange,
-  type Transaction,
 } from '@penline/core'
 import { applyOp, blockAt, blockRange, childrenAt, deepEqualJson, typeAt, validContent, validNode } from '@penline/core/internal'
 
@@ -77,6 +79,7 @@ export interface TaskItemData {
 }
 
 type ReadDoc = DeepReadonly<Doc>
+type ReadNode = DeepReadonly<Node>
 type ReadElement = DeepReadonly<ElementNode>
 
 /** What a per-range step did: the range after it (null when lost), or false when it did nothing. */
@@ -761,15 +764,63 @@ function isTaskList(el: Element): boolean {
 
 const options = { HTMLAttributes: {} } as ListOptions
 
+/** Whether `b` should join into `a`, its previous sibling: two lists of the same type and data. */
+const joins = (a: ReadNode | undefined, b: ReadNode | undefined): boolean =>
+  !!a && !!b && isElement(a) && isElement(b) && a.type === b.type && LISTS.has(a.type) && deepEqualJson(a.data as Data, b.data as Data)
+
 /**
- * Joins a list into its previous sibling of the same type and data (the normalize hook of each list
- * type): an ordered list with another `start` is a list of its own.
+ * The paths (in `doc`, document order) of the lists to join into their previous sibling, looking
+ * only where the children changed since `before`. Unchanged subtrees keep their identity, so at each
+ * level the common head and tail are skipped and only the changed middle is checked (its pairs, and
+ * the two nodes a removal brought together) and visited: a keystroke in a flat doc compares
+ * references down one level, without walking the doc.
  */
-function joinBackward(type: string) {
-  return ([node, path]: [Node, Path], tr: Transaction): void => {
-    if (!isElement(node) || node.type !== type || path.length === 0 || path[path.length - 1] === 0) return
-    const prev = elementAt(tr.doc, previousPath(path))
-    if (prev?.type === type && deepEqualJson(prev.data as Data, node.data)) tr.join(path)
+function listsToJoin(before: ReadDoc, doc: ReadDoc): Path[] {
+  const out: Path[] = []
+  const visit = (old: readonly ReadNode[], kids: readonly ReadNode[], base: Path): void => {
+    if (old === kids) return
+    let head = 0
+    while (head < kids.length && head < old.length && kids[head] === old[head]) head++
+    let tail = 0
+    while (tail < kids.length - head && tail < old.length - head && kids[kids.length - 1 - tail] === old[old.length - 1 - tail]) tail++
+    const end = kids.length - tail
+    for (let i = Math.max(1, head); i <= Math.min(kids.length - 1, end); i++) if (joins(kids[i - 1], kids[i])) out.push([...base, i])
+    const oldMiddle = old.slice(head, old.length - tail)
+    for (let i = head; i < end; i++) {
+      const n = kids[i]!
+      if (!isElement(n) || !n.children) continue
+      const prev = oldMiddle.find((o) => isElement(o) && o.id === n.id) as ReadElement | undefined
+      visit(prev?.children ?? [], n.children, [...base, i])
+    }
+  }
+  visit(before.children, doc.children, [])
+  return out
+}
+
+/** The last scan, shared by the three list types' hooks (they run one after the other on the same states). */
+let lastScan: { before: ReadDoc; doc: ReadDoc; paths: Path[] } | null = null
+
+function scan(before: ReadDoc, doc: ReadDoc): Path[] {
+  if (lastScan?.before !== before || lastScan.doc !== doc) lastScan = { before, doc, paths: listsToJoin(before, doc) }
+  return lastScan.paths
+}
+
+/**
+ * Joins the lists of `type` that the committed trs made adjacent to a list of the same type and data
+ * (the `appendTransaction` of each list type): an ordered list with another `start` stays a list of
+ * its own. Undo and redo are left as they are (they restore states that were already joined). The
+ * editor's initial content is not changed; `setContent` is.
+ */
+function joinAdjacent(type: string) {
+  return (trs: Transaction[], oldState: { doc: ReadDoc }, newState: EditorState): Transaction | null => {
+    if (!trs.some((t) => t.docChanged && t.meta.origin !== 'history')) return null
+    const paths = scan(oldState.doc, newState.doc).filter((p) => typeAt(newState.doc, p) === type)
+    if (paths.length === 0) return null
+    const { registry, dev } = trs[0]!
+    const tr = new Transaction(newState, registry, { dev })
+    // Last first: a join only moves the nodes after it (and the joined list's own subtree).
+    for (const path of paths.reverse()) tr.join(path)
+    return tr.ops.length > 0 ? tr : null
   }
 }
 
@@ -785,7 +836,7 @@ export const bulletList = definePlugin({
   }),
   keymap: (ctx) => ({ 'Mod-Shift-8': () => ctx.commands.toggleBulletList() }),
   inputRules: [{ match: /^[-*] $/, handler: (_ctx, _m, range, tr) => wrapRule(tr, range, BULLET_LIST, {}, {}) }],
-  normalize: joinBackward(BULLET_LIST),
+  appendTransaction: joinAdjacent(BULLET_LIST),
   parseHTML: [{ tag: 'ul', getData: (el) => (isTaskList(el) ? false : {}) }],
   renderHTML: (_node, { options }) => ['ul', mergeAttrs(options.HTMLAttributes, {}), 0],
 })
@@ -811,7 +862,7 @@ export const orderedList = definePlugin({
       handler: (_ctx, m, range, tr) => wrapRule(tr, range, ORDERED_LIST, { start: Number(m[1]) }, {}),
     },
   ],
-  normalize: joinBackward(ORDERED_LIST),
+  appendTransaction: joinAdjacent(ORDERED_LIST),
   parseHTML: [
     {
       tag: 'ol',
@@ -847,7 +898,7 @@ export const taskList = definePlugin({
       handler: (_ctx, m, range, tr) => wrapRule(tr, range, TASK_LIST, {}, { checked: m[1] !== ' ' }),
     },
   ],
-  normalize: joinBackward(TASK_LIST),
+  appendTransaction: joinAdjacent(TASK_LIST),
   parseHTML: [{ tag: 'ul', priority: 60, getData: (el) => (isTaskList(el) ? {} : false) }],
   renderHTML: (_node, { options }) => ['ul', mergeAttrs(options.HTMLAttributes, { 'data-type': 'taskList' }), 0],
 })
