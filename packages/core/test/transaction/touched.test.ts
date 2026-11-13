@@ -83,7 +83,7 @@ describe('touched set: move_node', () => {
     )
   })
 
-  it('a move whose new path is shifted by the removal (pre-move coordinates) checks the right parent', () => {
+  it('a move whose new path is read in pre-move coordinates checks the right parent', () => {
     const { run, json, valid } = setup(doc(el('quote', p('a')), el('quote', p('b'))))
     // `newPath` [1, 1] is in pre-move coordinates: the second quote, which stays at [1].
     run([{ type: 'move_node', path: [0, 0], newPath: [1, 1] }])

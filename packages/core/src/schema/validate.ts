@@ -140,7 +140,11 @@ export function textsAllowed(registry: Registry, owner: string, nodes: readonly 
 /**
  * Whether `nodes` are valid content for `owner` (an element type, or `'doc'`), at its own level:
  * they `fits` its content expression and their texts are allowed (`textsAllowed`; inline elements
- * are part of the content expression). True for an opaque owner (an unknown type, an atom), whose
+ * are part of the content expression). The `
+` check covers the owner's direct texts only: a
+ * text-only inline element inside a rich textblock keeps its `
+` (rule 11 would still split it).
+ * True for an opaque owner (an unknown type, an atom), whose
  * content is never checked (rule 7).
  */
 export function validContent(registry: Registry, owner: string, nodes: readonly DeepReadonly<Node>[]): boolean {

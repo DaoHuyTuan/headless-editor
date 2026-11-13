@@ -5,14 +5,17 @@ plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed be
 
 ## Before the container plugins (blockquote, list, toggle, table)
 
-Done on `chore/nested-prep`: predicates and validity checks in one module (`schema/predicates.ts`, `schema/validate.ts`),
-touched-set regression tests, `transaction/placement.ts` split out of `text.ts`, reserved node names.
-
 - **Table e2e**: typing in a cell through real DOM input, and `contenteditable` on a `tbody` in real browsers
   (Chromium, WebKit, Firefox manually).
 
 ## Schema and automaton
 
+- A group with the same name as a node type is silently shadowed by the node (`expand` checks `nodes.has` first).
+  Throw at construction.
+- `validContent`/`validNode` check `
+` on the owner's direct texts only: a text-only inline element inside a rich
+  textblock may keep a `
+` that rule 11 would split, so `isValidDoc` can call a doc valid that normalization changes.
 - `ContentMatch.edges` is typed mutable (should be `readonly`).
 - No cap on `{n,m}` expansion; `stateFor` recurses once per DFA state (long counted chains can overflow). Cap at
   e.g. 1000 with a `SyntaxError`, or make it iterative.
