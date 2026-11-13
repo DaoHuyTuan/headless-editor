@@ -189,6 +189,7 @@ In JSON, an element whose `type` no plugin knows is kept as an opaque, non-edita
 | `@penline/code-block` | code block with highlight.js highlighting, Tab indent, triple-Enter exit | `@penline/code-block/react` |
 | `@penline/blockquote` | quote container of blocks: `toggleBlockquote`, `Mod-Shift-b`, `> ` input rule | – |
 | `@penline/table` | tables: rows, cells, header cells, row/column commands, Tab between cells | – |
+| `@penline/toggle` | collapsible block (summary and body, `<details>`), `>> ` input rule | `@penline/toggle/react` |
 
 Undo and redo (`Mod-z`, `Mod-Shift-z`) are built in. Pass `history: false` to turn them off.
 

@@ -127,3 +127,30 @@ body {
 .editor .hljs-literal {
   color: #986801;
 }
+/* Toggle (@penline/toggle/react): the disclosure button in a gutter left of the summary and body. */
+.editor [data-penline-toggle] {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 8px;
+}
+.editor [data-penline-toggle] > div[contenteditable='false'] {
+  flex: none;
+}
+.editor [data-penline-toggle] > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+.editor [data-penline-toggle] button {
+  width: 20px;
+  height: 22px;
+  border-radius: 3px;
+  color: var(--color-neutral-600);
+}
+.editor [data-penline-toggle] button:hover {
+  background: var(--color-neutral-200);
+}
+.editor [data-penline-toggle] summary {
+  display: block;
+  margin: 0 0 4px;
+  font-weight: 600;
+}

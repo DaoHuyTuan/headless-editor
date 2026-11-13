@@ -87,6 +87,9 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
       <button type="button" className={BUTTON} data-testid="blockquote" onMouseDown={keepFocus} onClick={() => editor.commands.toggleBlockquote()}>
         Quote
       </button>
+      <button type="button" className={BUTTON} data-testid="toggle" onMouseDown={keepFocus} onClick={() => editor.commands.wrapInToggle()}>
+        Toggle
+      </button>
       <button type="button" className={BUTTON} data-testid="image" onMouseDown={keepFocus} onClick={() => fileInput.current?.click()}>
         Image
       </button>
