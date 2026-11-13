@@ -923,12 +923,13 @@ export const taskList = definePlugin({
  * List item (`<li>`): a paragraph first, then any blocks (a nested list). Keys, in any list or task
  * item: Enter splits the item (`splitListItem`; in an empty item it lifts it), Backspace at the start
  * of the item's first textblock lifts it (`liftListItem`), Tab sinks it (`sinkListItem`), Shift-Tab
- * lifts it. Priority 120: above the core's generic keys, below the code block's (150), so a code
- * block inside an item keeps its Enter and Tab.
+ * lifts it. Priority 130: above the core's generic keys and the table's (120), so Tab in an item
+ * inside a table cell indents it (in a cell's other blocks Tab still moves to the next cell); below
+ * the code block's (150), so a code block inside an item keeps its Enter and Tab.
  */
 export const listItem = definePlugin({
   name: LIST_ITEM,
-  priority: 120,
+  priority: 130,
   node: { kind: 'block', content: 'paragraph block*', group: [] },
   options,
   commands: itemCommands,
@@ -946,7 +947,8 @@ export const listItem = definePlugin({
  */
 export const taskItem = definePlugin({
   name: TASK_ITEM,
-  priority: 120,
+  // Same priority as `listItem` (its keys).
+  priority: 130,
   node: { kind: 'block', content: 'paragraph block*', group: [] },
   data: z.object({ checked: z.boolean().default(false) }),
   options,
