@@ -4,8 +4,8 @@
  * There is no React view, so no `data-*` attributes and no parts: style it with the `blockquote`
  * tag, as with `@penline/paragraph`.
  */
-import { definePlugin, getNode, isElement, mergeAttrs, single, transformSelection, type Command, type ElementNode, type HTMLAttributes, type SelectionRange, type Transaction } from '@penline/core'
-import { blockAt, blockRange, childrenAt } from '@penline/core/internal'
+import { definePlugin, getNode, mergeAttrs, single, transformSelection, type Command, type ElementNode, type HTMLAttributes, type SelectionRange, type Transaction } from '@penline/core'
+import { blockAncestorOfType, blockAt, blockRange, childrenAt } from '@penline/core/internal'
 
 const NAME = 'blockquote'
 
@@ -29,14 +29,11 @@ interface LiftTarget {
 function liftTarget(tr: Transaction, range: SelectionRange): LiftTarget | null {
   const br = blockRange(tr.doc, tr.registry, range)
   if (!br) return null
-  for (let depth = br.parent.length; depth >= 1; depth--) {
-    const node = getNode(tr.doc, br.parent.slice(0, depth))
-    if (!isElement(node) || node.type !== NAME) continue
-    if (depth === br.parent.length) return { range, id: (childrenAt(tr.doc, br.parent)[br.start] as ElementNode).id }
-    const child = br.parent.slice(0, depth + 1)
-    return { range: { ...range, node: child }, id: (getNode(tr.doc, child) as ElementNode).id }
-  }
-  return null
+  const quote = blockAncestorOfType(tr.doc, tr.registry, [...br.parent, br.start], NAME)
+  if (!quote) return null
+  if (quote.length === br.parent.length) return { range, id: (childrenAt(tr.doc, br.parent)[br.start] as ElementNode).id }
+  const child = br.parent.slice(0, quote.length + 1)
+  return { range: { ...range, node: child }, id: (getNode(tr.doc, child) as ElementNode).id }
 }
 
 /**
