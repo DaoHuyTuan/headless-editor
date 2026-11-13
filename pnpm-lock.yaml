@@ -214,6 +214,9 @@ importers:
       '@penline/react':
         specifier: workspace:*
         version: link:../../packages/react
+      '@penline/table':
+        specifier: workspace:*
+        version: link:../../packages/plugins/table
       react:
         specifier: ^19.1.0
         version: 19.3.1
@@ -381,6 +384,18 @@ importers:
       '@penline/core':
         specifier: workspace:*
         version: link:../../core
+
+  packages/plugins/table:
+    devDependencies:
+      '@penline/bold':
+        specifier: workspace:*
+        version: link:../bold
+      '@penline/core':
+        specifier: workspace:*
+        version: link:../../core
+      '@penline/paragraph':
+        specifier: workspace:*
+        version: link:../paragraph
 
   packages/react:
     devDependencies:
