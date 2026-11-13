@@ -544,9 +544,11 @@ function splitStep(done: Set<string>): Step {
     const block = elementAt(tr.doc, at.block)!
     const index = at.block[at.block.length - 1]!
     const kids = (item.children ?? []).length
+    // An empty first textblock (the item's only one, or followed by a sublist) lifts the item, with
+    // whatever follows it.
+    if (emptyTextblock(block) && index === 0) return lift(tr, caret(point)) || (deleted ? caret(point) : false)
     if (emptyTextblock(block) && index === kids - 1) {
-      // An empty item is lifted; an empty last block after other content becomes an item of its own.
-      if (index === 0) return lift(tr, caret(point)) || (deleted ? caret(point) : false)
+      // An empty last block after other content becomes an item of its own.
       const data = dataFor(tr, item.type, item.type === TASK_ITEM ? { checked: false } : {})
       if (!data) return false
       const plan = new Plan(tr.doc)
@@ -565,9 +567,10 @@ function splitStep(done: Set<string>): Step {
 /**
  * Enter in a list item, at every range (or only `range`) whose start is in a textblock directly
  * inside an item: deletes the range, then splits the textblock and its item (`tr.split(point, 2)`;
- * the new task item is unchecked). In an empty item (its only block an empty textblock) the item is
- * lifted instead (`liftListItem`); an empty last textblock after other blocks of the item becomes a
- * new item after it. Other ranges are left alone. False when nothing changed.
+ * the new task item is unchecked). When the item's first textblock is empty (an empty item, or one
+ * holding only a sublist after it) the item is lifted instead (`liftListItem`); an empty last
+ * textblock after other blocks of the item becomes a new item after it. Other ranges are left alone.
+ * False when nothing changed.
  */
 export function splitListItem(tr: Transaction, range?: SelectionRange): boolean {
   return runSteps(tr, range, splitStep(new Set()))
@@ -575,11 +578,15 @@ export function splitListItem(tr: Transaction, range?: SelectionRange): boolean 
 
 // ---- task items ----
 
-/** The nearest task item at or above `path` (not crossing a list of another kind's item), or null. */
+/**
+ * The nearest task item at or above `path`, or null. Never crosses a plain list item: a caret in a
+ * bullet list nested in a task item is not in that task.
+ */
 function taskItemAbove(doc: ReadDoc, path: Path): Path | null {
   for (let p = path; p.length > 0; p = parentPath(p)) {
     const node = elementAt(doc, p)
     if (node?.type === TASK_ITEM) return p
+    if (node?.type === LIST_ITEM) return null
   }
   return null
 }
@@ -753,6 +760,25 @@ function taskChecked(el: Element): boolean {
   return !!box && box.hasAttribute('checked')
 }
 
+/**
+ * Moves a `ul` / `ol` that sits directly in the list `el` (Google Docs and some other apps write
+ * nested lists so) to the end of the `li` before it, or into a new `li` when there is none, as
+ * ProseMirror's `normalizeList` does. Run on the parsed DOM before the list's children are read
+ * (from the list rules' `getData`), so the nesting survives: a list cannot hold a list directly.
+ * Idempotent.
+ */
+function nestStrayLists(el: Element): void {
+  for (const child of [...el.children]) {
+    if (child.tagName !== 'UL' && child.tagName !== 'OL') continue
+    let prev = child.previousElementSibling
+    if (!prev || prev.tagName !== 'LI') {
+      prev = el.ownerDocument.createElement('li')
+      el.insertBefore(prev, child)
+    }
+    prev.appendChild(child)
+  }
+}
+
 /** Whether a `ul` is a task list: `data-type="taskList"`, the class `contains-task-list`, or a first `li` that is a task item. */
 function isTaskList(el: Element): boolean {
   if (el.getAttribute('data-type') === 'taskList' || el.classList.contains('contains-task-list')) return true
@@ -769,11 +795,12 @@ const joins = (a: ReadNode | undefined, b: ReadNode | undefined): boolean =>
   !!a && !!b && isElement(a) && isElement(b) && a.type === b.type && LISTS.has(a.type) && deepEqualJson(a.data as Data, b.data as Data)
 
 /**
- * The paths (in `doc`, document order) of the lists to join into their previous sibling, looking
- * only where the children changed since `before`. Unchanged subtrees keep their identity, so at each
- * level the common head and tail are skipped and only the changed middle is checked (its pairs, and
- * the two nodes a removal brought together) and visited: a keystroke in a flat doc compares
- * references down one level, without walking the doc.
+ * The paths (in `doc`, document order) of the lists to join into their previous sibling: pairs an
+ * edit made adjacent, looking only where the children changed since `before`. Unchanged subtrees keep
+ * their identity, so at each level the common head and tail are skipped and only the changed middle
+ * is checked (its pairs, and the two nodes a removal brought together) and visited: a keystroke in a
+ * flat doc compares references down one level, without walking the doc. Two lists that were already
+ * neighbours (same ids, adjacent in `before`) are left apart: an edit inside one does not merge them.
  */
 function listsToJoin(before: ReadDoc, doc: ReadDoc): Path[] {
   const out: Path[] = []
@@ -784,12 +811,26 @@ function listsToJoin(before: ReadDoc, doc: ReadDoc): Path[] {
     let tail = 0
     while (tail < kids.length - head && tail < old.length - head && kids[kids.length - 1 - tail] === old[old.length - 1 - tail]) tail++
     const end = kids.length - tail
-    for (let i = Math.max(1, head); i <= Math.min(kids.length - 1, end); i++) if (joins(kids[i - 1], kids[i])) out.push([...base, i])
-    const oldMiddle = old.slice(head, old.length - tail)
+    // The old changed middle (and one neighbour on each side) by id, built once per level.
+    const oldAt = new Map<string, { node: ReadNode; index: number }>()
+    for (let j = Math.max(0, head - 1); j < Math.min(old.length, old.length - tail + 1); j++) {
+      const o = old[j]!
+      if (isElement(o)) oldAt.set(o.id, { node: o, index: j })
+    }
+    const oldIndex = (n: ReadNode): number | undefined => (isElement(n) ? oldAt.get(n.id)?.index : undefined)
+    for (let i = Math.max(1, head); i <= Math.min(kids.length - 1, end); i++) {
+      const a = kids[i - 1]!
+      const b = kids[i]!
+      if (!joins(a, b)) continue
+      const ia = oldIndex(a)
+      const ib = oldIndex(b)
+      if (ia !== undefined && ib === ia + 1) continue
+      out.push([...base, i])
+    }
     for (let i = head; i < end; i++) {
       const n = kids[i]!
       if (!isElement(n) || !n.children) continue
-      const prev = oldMiddle.find((o) => isElement(o) && o.id === n.id) as ReadElement | undefined
+      const prev = oldAt.get(n.id)?.node as ReadElement | undefined
       visit(prev?.children ?? [], n.children, [...base, i])
     }
   }
@@ -837,7 +878,15 @@ export const bulletList = definePlugin({
   keymap: (ctx) => ({ 'Mod-Shift-8': () => ctx.commands.toggleBulletList() }),
   inputRules: [{ match: /^[-*] $/, handler: (_ctx, _m, range, tr) => wrapRule(tr, range, BULLET_LIST, {}, {}) }],
   appendTransaction: joinAdjacent(BULLET_LIST),
-  parseHTML: [{ tag: 'ul', getData: (el) => (isTaskList(el) ? false : {}) }],
+  parseHTML: [
+    {
+      tag: 'ul',
+      getData: (el) => {
+        nestStrayLists(el)
+        return isTaskList(el) ? false : {}
+      },
+    },
+  ],
   renderHTML: (_node, { options }) => ['ul', mergeAttrs(options.HTMLAttributes, {}), 0],
 })
 
@@ -867,6 +916,7 @@ export const orderedList = definePlugin({
     {
       tag: 'ol',
       getData: (el): Data => {
+        nestStrayLists(el)
         const n = Number.parseInt(el.getAttribute('start') ?? '', 10)
         return { start: Number.isInteger(n) && n >= 0 ? n : 1 }
       },
@@ -899,7 +949,16 @@ export const taskList = definePlugin({
     },
   ],
   appendTransaction: joinAdjacent(TASK_LIST),
-  parseHTML: [{ tag: 'ul', priority: 60, getData: (el) => (isTaskList(el) ? {} : false) }],
+  parseHTML: [
+    {
+      tag: 'ul',
+      priority: 60,
+      getData: (el) => {
+        nestStrayLists(el)
+        return isTaskList(el) ? {} : false
+      },
+    },
+  ],
   renderHTML: (_node, { options }) => ['ul', mergeAttrs(options.HTMLAttributes, { 'data-type': 'taskList' }), 0],
 })
 
@@ -925,8 +984,8 @@ export const listItem = definePlugin({
 /**
  * Task item: a list item with `data: { checked }`. HTML: `<li data-type="taskItem" data-checked?>`
  * with a non-editable, disabled checkbox (in a `label`) and the content in a `<div>`; the React view
- * (`@penline/list/react`) makes the checkbox clickable. Same keys as `listItem`, plus
- * `toggleTaskChecked`.
+ * (`@penline/list/react`) makes the checkbox clickable. Same keys as `listItem`, plus `Mod-Enter`
+ * (`toggleTaskChecked` at the caret; a code block inside the item keeps its own `Mod-Enter`).
  */
 export const taskItem = definePlugin({
   name: TASK_ITEM,
@@ -942,7 +1001,8 @@ export const taskItem = definePlugin({
       ({ tr }) =>
         toggleTaskChecked(tr, path),
   }),
-  keymap: itemKeymap,
+  // Mod-Enter checks / unchecks the task item at the caret: the checkbox is reachable without a pointer.
+  keymap: (ctx) => ({ ...itemKeymap(ctx), 'Mod-Enter': () => ctx.commands.toggleTaskChecked() }),
   onBeforeInput: itemBeforeInput,
   parseHTML: [{ tag: 'li', priority: 60, getData: (el): Data | false => (isTaskItem(el) ? { checked: taskChecked(el) } : false) }],
   renderHTML: (node, { options }) => [

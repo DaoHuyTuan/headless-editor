@@ -196,3 +196,35 @@ test('copying two items and pasting them into another item adds them to that lis
   expect(await syntheticPaste(page, ['application/x-penline-fragment'])).toBe(true)
   await expect.poll(() => doc(page)).toContain('ul(Fruit ul(Apples, Pears), Bread ol(First, Second)) | ol(First, Second)')
 })
+
+for (const tag of ['ul', 'ol'] as const) {
+  test(`pasting Google Docs-style nested <${tag}> (a list directly in a list) keeps the nesting`, async ({ page }) => {
+    await openPlayground(page)
+    await page.getByTestId('story-empty').click()
+    await focusEnd(page)
+    const html = `<meta charset="utf-8"><${tag}><li><p>one</p></li><${tag}><li><p>two</p></li></${tag}><li><p>three</p></li></${tag}>`
+    const prevented = await page.evaluate((html) => {
+      const dt = new DataTransfer()
+      dt.setData('text/html', html)
+      dt.setData('text/plain', 'one\ntwo\nthree')
+      const e = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+      window.editor.view!.root.dispatchEvent(e)
+      return e.defaultPrevented
+    }, html)
+    expect(prevented).toBe(true)
+    await expect.poll(() => doc(page)).toBe(`${tag}(one ${tag}(two), three)`)
+    await expect(editor(page).locator(`${tag} ${tag} > li`)).toHaveText('two')
+  })
+}
+
+test('Mod-Enter in a task item toggles its checkbox', async ({ page }) => {
+  await openLists(page)
+  await setCaret(page, [3, 1, 0, 0], 2)
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect.poll(() => doc(page)).toContain('tl([x] Done, [x] To do)')
+  const box = editor(page).locator('[data-penline-task-item]').nth(1).locator('input[type=checkbox]')
+  await expect(box).toBeChecked()
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect.poll(() => doc(page)).toBe(STORY)
+  await expect(box).not.toBeChecked()
+})
