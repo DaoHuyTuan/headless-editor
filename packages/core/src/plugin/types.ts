@@ -246,9 +246,9 @@ export interface PluginSpec<
   ) => Transaction | null
   /**
    * Fixes one entry of a changed doc (edits go on `tr`). On load (the constructor, `setContent`) it
-   * is called for every entry; after an edit, only for the elements whose content the tr changed,
-   * their ancestors, and the inline content (texts, inline elements) of those: an untouched block is
-   * not visited again. Also runs on the content the constructor loads, before any command is bound:
+   * is called for every entry; after an edit, only for the elements whose content (or data) the tr
+   * changed, their ancestors, and the inline content (texts, inline elements) of those: an untouched
+   * block is not visited again. Also runs on the content the constructor loads, before any command is bound:
    * `ctx.commands` is empty and `ctx.storage` undefined there, so edit through `tr` only.
    */
   normalize?: (entry: [Node, Path], tr: Transaction, ctx: PluginContext<O, S, C, T>) => void

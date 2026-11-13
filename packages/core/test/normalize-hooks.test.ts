@@ -40,6 +40,95 @@ describe('plugin normalize hooks: which entries they see', () => {
     expect(seen).toEqual(['quote@1', 'paragraph@1.1', '"b!"@1.1.0'])
   })
 
+  it('a node whose own data changed is visited (set_node_data)', () => {
+    const { plugin, seen } = recorder()
+    const ed = createTestEditor({ plugins: [...nested, plugin], doc: doc(p('x'), el('quote', p('a'))), selection: sel([0, 0], 1) })
+    seen.length = 0
+    let tr = ed.createTransaction()
+    tr.setNodeData([1], { foo: 1 })
+    ed.dispatch(tr)
+    expect(seen).toEqual(['quote@1'])
+    seen.length = 0
+    tr = ed.createTransaction()
+    tr.setNodeData([1, 0], { foo: 1 })
+    ed.dispatch(tr)
+    expect(seen).toEqual(['quote@1', 'paragraph@1.0', '"a"@1.0.0'])
+  })
+
+  describe('structural edits in tables', () => {
+    const cell = (s: string) => el('tableCell', p(s))
+    const table = () => el('table', el('tableRow', cell('a'), cell('b')), el('tableRow', cell('c'), cell('d')))
+    const setup = (...blocks: ElementNode[]) => {
+      const { plugin, seen } = recorder()
+      const ed = createTestEditor({ plugins: [...nested, plugin], doc: doc(...blocks), selection: sel([0, 0], 1) })
+      seen.length = 0
+      const edit = (fn: (tr: ReturnType<typeof ed.createTransaction>) => void) => {
+        seen.length = 0
+        const tr = ed.createTransaction()
+        fn(tr)
+        ed.dispatch(tr)
+        return [...seen]
+      }
+      return { ed, seen, edit }
+    }
+
+    it('a row moved within its table visits the table (the moved row itself is unchanged)', () => {
+      const { edit } = setup(p('x'), table())
+      expect(edit((tr) => tr.apply({ type: 'move_node', path: [1, 0], newPath: [1, 1] }))).toEqual(['table@1'])
+    })
+
+    it('a removed cell visits the table and the row', () => {
+      const { edit } = setup(p('x'), table())
+      expect(edit((tr) => tr.removeNode([1, 0, 1]))).toEqual(['table@1', 'tableRow@1.0'])
+    })
+
+    it('a row moved across tables visits both tables', () => {
+      const { edit } = setup(table(), p('x'), table())
+      expect(edit((tr) => tr.apply({ type: 'move_node', path: [0, 0], newPath: [2, 0] }))).toEqual(['table@0', 'table@2'])
+    })
+
+    it('an inserted table visits its whole subtree', () => {
+      const { edit } = setup(p('x'))
+      expect(edit((tr) => tr.insertNode([1], table()))).toEqual([
+        'table@1',
+        'tableRow@1.0',
+        'tableCell@1.0.0',
+        'paragraph@1.0.0.0',
+        '"a"@1.0.0.0.0',
+        'tableCell@1.0.1',
+        'paragraph@1.0.1.0',
+        '"b"@1.0.1.0.0',
+        'tableRow@1.1',
+        'tableCell@1.1.0',
+        'paragraph@1.1.0.0',
+        '"c"@1.1.0.0.0',
+        'tableCell@1.1.1',
+        'paragraph@1.1.1.0',
+        '"d"@1.1.1.0.0',
+      ])
+    })
+
+    it('setContent visits every entry', () => {
+      const { ed, seen } = setup(p('x'))
+      ed.setContent(doc(p('y'), el('quote', p('z'))))
+      expect(seen).toEqual(['paragraph@0', '"y"@0.0', 'quote@1', 'paragraph@1.0', '"z"@1.0.0'])
+    })
+  })
+
+  it('undo and redo visit what they touch', () => {
+    const { plugin, seen } = recorder()
+    const ed = createTestEditor({ plugins: [...nested, plugin], doc: doc(p('x'), el('quote', p('a'))), selection: sel([1, 0, 0], 1) })
+    const tr = ed.createTransaction()
+    tr.insertText('!')
+    ed.dispatch(tr)
+    seen.length = 0
+    ed.commands.undo()
+    expect(seen).toEqual(['quote@1', 'paragraph@1.0', '"a"@1.0.0'])
+    seen.length = 0
+    ed.commands.redo()
+    expect(seen).toEqual(['quote@1', 'paragraph@1.0', '"a!"@1.0.0'])
+  })
+
   it('a hook still sees an entry whose path an earlier hook shifted', () => {
     const seen: string[] = []
     const adder = definePlugin({
