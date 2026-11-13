@@ -113,6 +113,7 @@ A plugin declares at most one of `node` and `mark`. A plugin with neither is a b
   isolating?: boolean
 }
 ```
+- Reserved names: a node plugin cannot be named `doc`, `text`, `block` or `inline` (the root, the text node and the built-in groups of content expressions), nor join a group named `text`; a mark cannot be named `_`. Creating the editor throws and names the plugin.
 - `kind: 'block'` is an element that stands at block level (paragraph, image, code block, quote, list). `kind: 'inline'` is an element inside text (mention, link).
 - `atom: true` means the node has no editable children. It is rendered by a node view or by `renderHTML`, the caret jumps over it, and Backspace deletes it whole. Examples: image, mention.
 - `content` applies to non-atom nodes. It is a **content expression**, compiled once when the editor is created:
