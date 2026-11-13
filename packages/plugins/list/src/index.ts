@@ -234,9 +234,12 @@ function inItem(tr: Transaction): boolean {
 // ---- running steps ----
 
 /**
- * Runs a per-range `step` through the core's `runStep`, the way the core's editing methods do:
- * with no `range`, at every selection range (one tr, one final selection); with `range`, only
- * there. True when a step did something.
+ * Runs a per-range `step` through the core's `runStep`, with its semantics exactly: with no `range`,
+ * at every selection range (one tr, one final selection); with `range`, only there (the selection
+ * range it touches, else the main one, becomes the result; the others are mapped). Inside a
+ * `forEachRange` callback it acts at `range`, replacing the callback's range when it touches it; a
+ * call without `range` there throws in dev mode and otherwise acts at the callback's range. Stored
+ * marks are cleared when a result is not where its range maps to. True when a step did something.
  */
 export function runSteps(tr: Transaction, range: SelectionRange | undefined, step: Step): boolean {
   return runStep(tr, range, (r) => step(tr, r))
@@ -639,16 +642,38 @@ const itemCommands = () => ({
   splitListItem: (): Command => ({ tr }) => splitListItem(tr),
 })
 
+/** Whether `range` sits inside an isolating node (a table cell). */
+function inIsolating(tr: Transaction, range: SelectionRange): boolean {
+  const path = range.node ?? toRange(range).start.path
+  for (let d = path.length - 1; d >= 1; d--) {
+    const node = elementAt(tr.doc, path.slice(0, d))
+    if (node && tr.registry.isIsolating(node.type)) return true
+  }
+  return false
+}
+
+/**
+ * Tab when nothing sinks: consumed when a range is in an item, so focus never leaves the editor from
+ * a list; except for a single range inside an isolating node (an item in a table cell), where Tab
+ * falls through to that node's plugin (the table moves to the next cell). With several ranges the
+ * list keeps Tab for all of them.
+ */
+function keepTab(tr: Transaction): boolean {
+  if (!inItem(tr)) return false
+  const ranges = tr.selection!.ranges
+  return !(ranges.length === 1 && inIsolating(tr, ranges[0]!))
+}
+
 /**
  * The item keys, on both item plugins (whichever is installed handles them). Tab and Shift-Tab are
  * consumed whenever a range is in an item, even when nothing moves, so focus never leaves the editor
- * from a list.
+ * from a list (Tab with nothing to sink in a table cell goes to the table: see `keepTab`).
  */
 function itemKeymap(ctx: PluginContext<ListOptions, undefined>) {
   return {
     Enter: () => run(ctx, enter),
     Backspace: () => run(ctx, backspace),
-    Tab: () => run(ctx, (tr) => sinkListItem(tr) || inItem(tr)),
+    Tab: () => run(ctx, (tr) => sinkListItem(tr) || keepTab(tr)),
     'Shift-Tab': () => run(ctx, (tr) => liftListItem(tr) || inItem(tr)),
   }
 }

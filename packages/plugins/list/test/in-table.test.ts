@@ -32,6 +32,14 @@ describe.each([
     expect(stripIds(ed.state.doc)).toEqual(stripIds(docOf(table(cell(tl(ti(false, p('a'), tl(ti(true, p('b')))))), cell(p('c'))))))
   })
 
+  it('Tab in a first item (nothing to sink) falls through to the table: the next cell is selected', () => {
+    const ed = setup(docOf(table(cell(ul(li(p('a')), li(p('b')))), cell(p('c')))), [0, 0, 0, 0, 0, 0, 0], 1)
+    const before = ed.state.doc
+    expect(ed.runKeymap('Tab')).toBe(true)
+    expect(ed.state.doc).toBe(before)
+    expect(ed.state.selection).toEqual({ ranges: [{ anchor: { path: [0, 0, 1, 0, 0], offset: 0 }, focus: { path: [0, 0, 1, 0, 0], offset: 1 } }], main: 0 })
+  })
+
   it('Shift-Tab in a nested item lifts it', () => {
     const ed = setup(docOf(table(cell(ul(li(p('a'), ul(li(p('b')))))), cell(p('c')))), [0, 0, 0, 0, 0, 1, 0, 0, 0], 1)
     expect(ed.runKeymap('Shift-Tab')).toBe(true)
