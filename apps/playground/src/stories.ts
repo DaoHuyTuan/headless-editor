@@ -11,6 +11,7 @@ export type StoryId =
   | 'customImage'
   | 'mention'
   | 'codeBlock'
+  | 'lists'
 
 export interface Story {
   id: StoryId
@@ -164,6 +165,19 @@ export const stories: readonly Story[] = [
     title: 'Code block',
     description: 'Type inside the snippet; Enter inserts a newline within the block.',
     content: codeBlockDoc,
+  },
+  {
+    id: 'lists',
+    group: 'List',
+    slug: 'nested',
+    title: 'Lists',
+    description:
+      'Type "- ", "1. " or "[ ] " to start a list; Enter, Tab / Shift-Tab and Backspace at an item start nest and lift items.',
+    content:
+      '<p>Shopping:</p><ul><li><p>Fruit</p><ul><li><p>Apples</p></li><li><p>Pears</p></li></ul></li><li><p>Bread</p></li></ul>' +
+      '<ol><li><p>First</p></li><li><p>Second</p></li></ol>' +
+      '<ul data-type="taskList"><li data-type="taskItem" data-checked><p>Done</p></li><li data-type="taskItem"><p>To do</p></li></ul>' +
+      '<p>After the lists.</p>',
   },
 ]
 

@@ -107,3 +107,39 @@ body {
 .editor .hljs-literal {
   color: #986801;
 }
+/* Lists (@penline/list): bullets and numbers (Preflight removes them); task items (the React view) put the
+   checkbox beside the content. */
+.editor ul,
+.editor ol {
+  margin: 0 0 8px;
+  padding-left: 24px;
+}
+.editor ul {
+  list-style: disc;
+}
+.editor ol {
+  list-style: decimal;
+}
+.editor li > p,
+.editor li [data-penline-content] > p,
+.editor li ul,
+.editor li ol {
+  margin: 0;
+}
+.editor ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 4px;
+}
+.editor [data-penline-task-item] {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+.editor [data-penline-task-item] > div {
+  flex: 1;
+  min-width: 0;
+}
+.editor [data-penline-task-item][data-checked] > div > [data-penline-content] > p {
+  color: var(--color-neutral-500);
+  text-decoration: line-through;
+}

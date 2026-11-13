@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CodeBlockView } from '@penline/code-block/react'
+import { taskItemView } from '@penline/list/react'
 import { MentionSuggestion, MentionView, type MentionViewProps } from '@penline/mention/react'
 import { EditorContent, useEditor } from '@penline/react'
 import { CodePanel } from './CodePanel'
@@ -14,7 +15,7 @@ import { useStory } from './use-story'
 
 // Module-level: the same identities on every render, so `useEditor` never re-applies the options
 // (an inline object would re-render every node view of the type).
-const nodeViews = { image: PlaygroundImageView, mention: PlaygroundMentionView, codeBlock: CodeBlockView }
+const nodeViews = { image: PlaygroundImageView, mention: PlaygroundMentionView, codeBlock: CodeBlockView, taskItem: taskItemView }
 const pluginOptions = { image: { upload: fakeUpload, onUploadError }, mention: { fetchUsers } }
 const suggestionClassNames = {
   popup: 'z-10 mt-0.5 min-w-35 rounded border border-neutral-300 bg-white shadow-md',
