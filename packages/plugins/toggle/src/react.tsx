@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, type ComponentType, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ComponentType, type MouseEvent, type ReactNode } from 'react'
 import { getNode, isElement, parentPath, type EditorState, type NodeViewPropsOf, type Path } from '@penline/core'
 import { NodeContent, dataAttrs, resolveParts, useEditorState, type ViewCustomization } from '@penline/react'
 import type { toggle, toggleBody } from './index'
@@ -190,8 +190,20 @@ export type ToggleBodyViewProps = ToggleBodyProps & { className?: string }
  */
 export function ToggleBodyView({ className, ...props }: ToggleBodyViewProps) {
   const open = useToggleBodyOpen(props)
+  const ref = useRef<HTMLDivElement>(null)
+  // The editor may have put the caret in the body while it was still hidden (Enter at a closed
+  // summary's end): WebKit then keeps typing at the next visible position. Selecting the same range
+  // again once the body shows puts the caret where the DOM selection says.
+  useLayoutEffect(() => {
+    const el = ref.current
+    const selection = el?.ownerDocument.getSelection()
+    if (!open || !el || !selection || selection.rangeCount === 0 || !el.contains(selection.anchorNode)) return
+    const range = selection.getRangeAt(0)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }, [open])
   return (
-    <div data-penline-toggle-body="" hidden={!open} className={className}>
+    <div ref={ref} data-penline-toggle-body="" hidden={!open} className={className}>
       <NodeContent />
     </div>
   )

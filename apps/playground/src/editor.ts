@@ -5,7 +5,8 @@ import { fontSize } from '@penline/font-size'
 import { image } from '@penline/image'
 import { mention } from '@penline/mention'
 import { paragraph } from '@penline/paragraph'
+import { togglePlugins } from '@penline/toggle'
 
-export const plugins = [paragraph, bold, fontSize, image, mention, codeBlock] as const
+export const plugins = [paragraph, bold, fontSize, image, mention, codeBlock, ...togglePlugins] as const
 
 export type PlaygroundEditor = Editor<typeof plugins>

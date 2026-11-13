@@ -11,6 +11,7 @@ export type StoryId =
   | 'customImage'
   | 'mention'
   | 'codeBlock'
+  | 'toggle'
 
 export interface Story {
   id: StoryId
@@ -74,6 +75,41 @@ const codeBlockDoc: Doc = {
       children: [{ text: 'function greet(name) {\n  return `Hello, ${name}!`\n}', marks: [] }],
     },
     { id: 'outro', type: 'paragraph', data: {}, children: [{ text: 'after', marks: [] }] },
+  ],
+}
+
+const toggleDoc: Doc = {
+  type: 'doc',
+  children: [
+    {
+      id: 'faq',
+      type: 'toggle',
+      data: { open: true },
+      children: [
+        { id: 'faq-summary', type: 'toggleSummary', data: {}, children: [{ text: 'What is a toggle?', marks: [] }] },
+        {
+          id: 'faq-body',
+          type: 'toggleBody',
+          data: {},
+          children: [{ id: 'faq-answer', type: 'paragraph', data: {}, children: [{ text: 'A block whose body can be collapsed.', marks: [] }] }],
+        },
+      ],
+    },
+    {
+      id: 'closed',
+      type: 'toggle',
+      data: { open: false },
+      children: [
+        { id: 'closed-summary', type: 'toggleSummary', data: {}, children: [{ text: 'Collapsed', marks: [] }] },
+        {
+          id: 'closed-body',
+          type: 'toggleBody',
+          data: {},
+          children: [{ id: 'closed-text', type: 'paragraph', data: {}, children: [{ text: 'Hidden until opened.', marks: [] }] }],
+        },
+      ],
+    },
+    { id: 'toggle-after', type: 'paragraph', data: {}, children: [{ text: 'after', marks: [] }] },
   ],
 }
 
@@ -164,6 +200,14 @@ export const stories: readonly Story[] = [
     title: 'Code block',
     description: 'Type inside the snippet; Enter inserts a newline within the block.',
     content: codeBlockDoc,
+  },
+  {
+    id: 'toggle',
+    group: 'Toggle',
+    slug: 'basic',
+    title: 'Toggle',
+    description: 'Click the arrow to collapse or expand; type ">> " at the start of a paragraph for a new toggle.',
+    content: toggleDoc,
   },
 ]
 

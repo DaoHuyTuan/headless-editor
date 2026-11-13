@@ -214,6 +214,9 @@ importers:
       '@penline/react':
         specifier: workspace:*
         version: link:../../packages/react
+      '@penline/toggle':
+        specifier: workspace:*
+        version: link:../../packages/plugins/toggle
       react:
         specifier: ^19.1.0
         version: 19.3.1
