@@ -26,7 +26,8 @@ editor.commands.deleteColumn()
   selection range in a table.
 - Keys: Tab selects the next cell (in the last cell it adds a row), Shift-Tab the previous one.
 - Rows are kept the same width: a short row is padded with empty cells. Merged cells, cell selection and
-  column widths are not supported; pasted `colspan`/`rowspan` are ignored (the cells are kept, rows padded).
+  column widths are not supported; pasted `colspan`/`rowspan` are ignored (the cells are kept, rows padded),
+  and a pasted `<caption>` becomes a paragraph just before the table.
 
 Part of [penline](https://github.com/DaoHuyTuan/headless-editor), a headless rich-text editor. See the [README](https://github.com/DaoHuyTuan/headless-editor#readme) for usage, and [docs/plugin-api.md](https://github.com/DaoHuyTuan/headless-editor/blob/main/docs/plugin-api.md) for the plugin API.
 

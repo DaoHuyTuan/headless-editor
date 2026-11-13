@@ -14,6 +14,7 @@ import {
   isElement,
   isText,
   mergeAttrs,
+  nodeSelection,
   type Command,
   type DeepReadonly,
   type Doc,
@@ -56,7 +57,7 @@ const childrenOf = (node: DeepReadonly<Node>): readonly DeepReadonly<Node>[] =>
 const elementsOf = (node: DeepReadonly<Node>): ReadElement[] => childrenOf(node).filter(isElement) as ReadElement[]
 
 /** Where a point sits in its innermost table. */
-interface CellAt {
+interface Cell {
   table: Path
   /** The row's index in the table. */
   row: number
@@ -64,8 +65,19 @@ interface CellAt {
   col: number
 }
 
+/**
+ * Where a range sits in a table: its focus cell (`row`, `col`), and the rows `top..bottom` and columns
+ * `left..right` between its anchor and focus cells.
+ */
+interface CellAt extends Cell {
+  top: number
+  bottom: number
+  left: number
+  right: number
+}
+
 /** The innermost table cell (`tableCell` or `tableHeader` in a row of a table) holding `path`, or null. */
-function cellAt(doc: ReadDoc, path: Path): CellAt | null {
+function cellAt(doc: ReadDoc, path: Path): Cell | null {
   const types: string[] = []
   let kids: readonly DeepReadonly<Node>[] = doc.children
   for (const i of path) {
@@ -81,16 +93,37 @@ function cellAt(doc: ReadDoc, path: Path): CellAt | null {
   return null
 }
 
-const cellPath = (at: CellAt, row = at.row, col = at.col): Path => [...at.table, row, col]
+const cellPath = (at: Cell, row = at.row, col = at.col): Path => [...at.table, row, col]
 const caretRange = (point: Point): SelectionRange => ({ anchor: point, focus: point })
 
-/** The cell of `range`: both ends in one table's cells (the focus decides the cell), else null. */
+/**
+ * The cells of `range`: both ends in cells of one table (a node range: the cell holding its node),
+ * else null. The focus cell is the range's own cell (Tab moves from it).
+ */
 function cellOfRange(doc: ReadDoc, range: SelectionRange): CellAt | null {
-  if (range.node) return null
-  const focus = cellAt(doc, range.focus.path)
-  const anchor = cellAt(doc, range.anchor.path)
+  const focus = cellAt(doc, range.node ?? range.focus.path)
+  const anchor = range.node ? focus : cellAt(doc, range.anchor.path)
   if (!focus || !anchor || focus.table.join() !== anchor.table.join()) return null
-  return focus
+  return {
+    ...focus,
+    top: Math.min(anchor.row, focus.row),
+    bottom: Math.max(anchor.row, focus.row),
+    left: Math.min(anchor.col, focus.col),
+    right: Math.max(anchor.col, focus.col),
+  }
+}
+
+/** The path of the first opaque element (an atom, an unknown type) in the cell at `path`, or null. */
+function firstOpaque(doc: ReadDoc, registry: Registry, path: Path): Path | null {
+  const node = getNode(doc, path)
+  if (!isElement(node)) return null
+  if (isOpaque(node, registry)) return path
+  const kids = node.children ?? []
+  for (let i = 0; i < kids.length; i++) {
+    const found = firstOpaque(doc, registry, [...path, i])
+    if (found) return found
+  }
+  return null
 }
 
 /** The first text point below `path` (editable texts only: opaque elements are skipped), or null. */
@@ -153,7 +186,12 @@ const isHeaderRow = (row: ReadElement): boolean => {
   const cells = elementsOf(row)
   return cells.length > 0 && cells.every((c) => c.type === HEADER)
 }
-const widthOf = (rows: readonly ReadElement[]): number => Math.max(0, ...rows.map((r) => elementsOf(r).length))
+/** The number of children of the longest row (an unknown child takes a slot, like a cell). */
+function widthOf(rows: readonly ReadElement[]): number {
+  let width = 0
+  for (const row of rows) if (row.type === ROW) width = Math.max(width, childrenOf(row).length)
+  return width
+}
 
 /**
  * The cell types of a row added next to `ref`: a header where `ref` has one and is not a header row
@@ -193,10 +231,11 @@ function addRow(tr: Transaction, after: boolean): boolean {
   const done = new Set<string>()
   return eachCell(tr, (at, _range, t) => {
     const rows = rowsOf(t.doc, at.table)
-    const ref = rows[at.row]!
+    const index = after ? at.bottom : at.top
+    const ref = rows[index]!
     if (done.has(ref.id)) return
     done.add(ref.id)
-    insertRow(t, at.table, at.row + (after ? 1 : 0), rowTypesLike(ref, widthOf(rows)))
+    insertRow(t, at.table, index + (after ? 1 : 0), rowTypesLike(ref, widthOf(rows)))
   })
 }
 
@@ -205,15 +244,16 @@ function addColumn(tr: Transaction, after: boolean): boolean {
   return eachCell(tr, (at, _range, t) => {
     const rows = rowsOf(t.doc, at.table)
     // A column's identity: its cell in the first row (paths shift as other columns come and go).
-    const head = elementsOf(rows[0]!)[at.col]
-    const key = `${(getNode(t.doc, at.table) as ReadElement).id}:${head?.id ?? at.col}`
+    const col = after ? at.right : at.left
+    const head = elementsOf(rows[0]!)[col]
+    const key = `${(getNode(t.doc, at.table) as ReadElement).id}:${head?.id ?? col}`
     if (done.has(key)) return
     done.add(key)
-    const index = at.col + (after ? 1 : 0)
+    const index = col + (after ? 1 : 0)
     rows.forEach((row, r) => {
       const cells = elementsOf(row)
-      if (cells.length < at.col) return // a short row (normalization pads it)
-      const ref = cells[Math.min(at.col, cells.length - 1)]
+      if (cells.length < col) return // a short row (normalization pads it)
+      const ref = cells[Math.min(col, cells.length - 1)]
       t.insertNode([...at.table, r, Math.min(index, cells.length)], emptyCell(t.registry, ref?.type ?? CELL))
     })
   })
@@ -252,9 +292,11 @@ function removeTable(tr: Transaction, path: Path): SelectionRange | null {
 function deleteRow(tr: Transaction): boolean {
   return eachCell(tr, (at, _range, t) => {
     const rows = rowsOf(t.doc, at.table)
-    if (rows.length === 1) return removeTable(t, at.table) ?? undefined
-    t.removeNode([...at.table, at.row])
-    const target = at.row < rows.length - 1 ? at.row : at.row - 1
+    const count = at.bottom - at.top + 1
+    if (count >= rows.length) return removeTable(t, at.table) ?? undefined
+    for (let r = at.bottom; r >= at.top; r--) t.removeNode([...at.table, r])
+    // The row after the deleted ones (now at `top`), else the one before them.
+    const target = at.top < rows.length - count ? at.top : at.top - 1
     const cells = elementsOf(rowsOf(t.doc, at.table)[target]!)
     return cellStart(t.doc, t.registry, cellPath(at, target, Math.min(at.col, cells.length - 1))) ?? undefined
   })
@@ -263,18 +305,22 @@ function deleteRow(tr: Transaction): boolean {
 function deleteColumn(tr: Transaction): boolean {
   return eachCell(tr, (at, _range, t) => {
     const rows = rowsOf(t.doc, at.table)
-    if (widthOf(rows) <= 1) return removeTable(t, at.table) ?? undefined
-    // Rows from the last, so earlier row paths stay valid; a row left without cells goes too.
+    // A row whose every cell is in the columns goes too; when that is every row, the table goes.
+    const emptied = (row: ReadElement) => at.left === 0 && elementsOf(row).length <= at.right + 1
+    if (rows.every(emptied)) return removeTable(t, at.table) ?? undefined
+    // Rows from the last, and cells from the right, so earlier paths stay valid.
     for (let r = rows.length - 1; r >= 0; r--) {
       const cells = elementsOf(rows[r]!)
-      if (at.col >= cells.length) continue
-      if (cells.length === 1) t.removeNode([...at.table, r])
-      else t.removeNode([...at.table, r, at.col])
+      if (emptied(rows[r]!)) {
+        t.removeNode([...at.table, r])
+        continue
+      }
+      for (let c = Math.min(at.right, cells.length - 1); c >= at.left; c--) t.removeNode([...at.table, r, c])
     }
     const left = rowsOf(t.doc, at.table)
     const row = Math.min(at.row, left.length - 1)
     const cells = elementsOf(left[row]!)
-    return cellStart(t.doc, t.registry, cellPath(at, row, Math.min(at.col, cells.length - 1))) ?? undefined
+    return cellStart(t.doc, t.registry, cellPath(at, row, Math.min(at.left, cells.length - 1))) ?? undefined
   })
 }
 
@@ -309,32 +355,41 @@ function toggleHeaderRow(tr: Transaction): boolean {
 /**
  * Moves every range in a table to the whole content of the next cell (`dir` 1) or the previous one
  * (-1), row by row. Next in the last cell adds a row (as `addRowAfter` would) and goes into its first
- * cell; previous in the first cell stays. True whenever a range is in a table, so Tab never leaves the
+ * cell; previous in the first cell stays. A cell holding no editable text (only an image) gets its
+ * first atom node-selected when there is one range, and is skipped when there are several (a node
+ * range is always the only range). True whenever a range is in a table, so Tab never leaves the
  * editor from a cell.
  */
 function goToCell(tr: Transaction, dir: 1 | -1): boolean {
   const sel = tr.selection
   if (!sel || !sel.ranges.some((r) => cellOfRange(tr.doc, r))) return false
+  const single = sel.ranges.length === 1
   tr.forEachRange((range, t) => {
     const at = cellOfRange(t.doc, range)
     if (!at) return
     const rows = rowsOf(t.doc, at.table)
-    const cells = elementsOf(rows[at.row]!)
     let row = at.row
-    let col = at.col + dir
-    if (col >= cells.length) {
-      row++
-      col = 0
-    } else if (col < 0) {
-      row--
-      if (row < 0) return range
-      col = elementsOf(rows[row]!).length - 1
+    let col = at.col
+    for (;;) {
+      col += dir
+      if (col >= elementsOf(rows[row]!).length) {
+        row++
+        col = 0
+      } else if (col < 0) {
+        row--
+        if (row < 0) return range
+        col = elementsOf(rows[row]!).length - 1
+      }
+      if (row >= rows.length) {
+        insertRow(t, at.table, row, rowTypesLike(rows[at.row]!, widthOf(rows)))
+        return cellStart(t.doc, t.registry, cellPath(at, row, 0)) ?? range
+      }
+      const path = cellPath(at, row, col)
+      const content = cellContent(t.doc, t.registry, path)
+      if (content) return content
+      const atom = single ? firstOpaque(t.doc, t.registry, path) : null
+      if (atom) return nodeSelection(t.doc, t.registry, atom).ranges[0]!
     }
-    if (row >= rows.length) {
-      insertRow(t, at.table, row, rowTypesLike(rows[at.row]!, widthOf(rows)))
-      return cellStart(t.doc, t.registry, cellPath(at, row, 0)) ?? range
-    }
-    return cellContent(t.doc, t.registry, cellPath(at, row, col)) ?? range
   })
   return tr.rejected === null
 }
@@ -376,14 +431,46 @@ function findPath(doc: ReadDoc, id: string): Path | null {
   return walk(doc.children, [])
 }
 
+/** The data key marking the row parsed from a `<caption>`; the table's normalize hook takes that row out. */
+const CAPTION = 'penlineCaption'
+
+/**
+ * Moves the blocks of every caption row (parsed from `<caption>`) of the table at `path` to just
+ * before the table, in order, and removes the row: invertible ops, in the tr that loaded or pasted
+ * it. A table left without rows is refilled by the content rule. True when it changed something.
+ */
+function extractCaptions(path: Path, tr: Transaction): boolean {
+  const parent = path.slice(0, -1)
+  let at = path[path.length - 1]!
+  let changed = false
+  for (let r = 0; r < elementsOf(getNode(tr.doc, [...parent, at])).length; ) {
+    const row = elementsOf(getNode(tr.doc, [...parent, at]))[r]!
+    if (row.type !== ROW || row.data[CAPTION] !== true) {
+      r++
+      continue
+    }
+    // Each block goes just before the table, which moves one down each time; the cell's first child
+    // is always the next one, as the earlier ones have gone.
+    childrenOf(row).forEach((cell, c) => {
+      for (let k = 0; k < childrenOf(cell).length; k++) {
+        tr.apply({ type: 'move_node', path: [...parent, at, r, c, 0], newPath: [...parent, at] })
+        at++
+      }
+    })
+    tr.removeNode([...parent, at, r])
+    changed = true
+  }
+  return changed
+}
+
 /**
  * Pads every row of the table at `path` that is shorter than the longest one with empty cells at its
- * end: headers in an all-header row, else plain cells. Never removes anything. Rows holding something
- * other than cells (an unknown type, mid-normalization) are counted by their cells only.
+ * end: headers in an all-header row, else plain cells. Never removes anything. A row's length counts
+ * all its children (an unknown node takes a slot, like a cell).
  */
 function padRows(table: ReadElement, path: Path, tr: Transaction): void {
   const rows = elementsOf(table)
-  const width = Math.max(0, ...rows.map((r) => (r.type === ROW ? childrenOf(r).length : 0)))
+  const width = widthOf(rows)
   rows.forEach((row, r) => {
     if (row.type !== ROW) return
     const count = childrenOf(row).length
@@ -398,11 +485,17 @@ const attrs = (options: TableOptions) => mergeAttrs(options.HTMLAttributes, {})
 /**
  * The table: `content: 'tableRow+'`, rendered as `<table><tbody>…</tbody></table>`.
  *
- * Commands, at every range in a table (others are left alone; false with no ops when none is):
- * `insertTable({ rows, cols, withHeaderRow })` (at every range), `addRowBefore`/`addRowAfter`,
+ * Commands: `insertTable({ rows, cols, withHeaderRow })`, `addRowBefore`/`addRowAfter`,
  * `addColumnBefore`/`addColumnAfter`, `deleteRow`, `deleteColumn`, `deleteTable`, `toggleHeaderRow`,
- * `goToNextCell`/`goToPreviousCell`. Several ranges in one row, column or table act on it once.
- * Deleting the last row or column deletes the table.
+ * `goToNextCell`/`goToPreviousCell`.
+ * - They take no range: each acts at every selection range in a table (one undo step, one final
+ *   selection); ranges elsewhere are left alone, and with none in a table they return false (no ops).
+ *   `insertTable` acts at every range, in a table or not.
+ * - A range from one cell to another covers the rows and columns between its two cells: row and
+ *   column commands act on all of them (adding goes before the first or after the last one). Tab and
+ *   Shift-Tab move from the range's focus cell.
+ * - Several ranges in one row, column or table act on it once. Deleting every row or column deletes
+ *   the table.
  *
  * Keys, only with a range in a table: Tab selects the next cell's content (in the last cell it adds a
  * row first), Shift-Tab the previous one. Enter, Backspace and Delete are the core's: cells are
@@ -419,17 +512,17 @@ export const table = definePlugin({
       (options: InsertTableOptions = {}): Command =>
       ({ tr }) =>
         insertTable(tr, options),
-    /** Adds an empty row above the row of every range in a table. */
+    /** Adds an empty row above the (first) row of every range in a table. */
     addRowBefore: (): Command => ({ tr }) => addRow(tr, false),
-    /** Adds an empty row below the row of every range in a table. */
+    /** Adds an empty row below the (last) row of every range in a table. */
     addRowAfter: (): Command => ({ tr }) => addRow(tr, true),
-    /** Adds an empty column left of the column of every range in a table. */
+    /** Adds an empty column left of the (first) column of every range in a table. */
     addColumnBefore: (): Command => ({ tr }) => addColumn(tr, false),
-    /** Adds an empty column right of the column of every range in a table. */
+    /** Adds an empty column right of the (last) column of every range in a table. */
     addColumnAfter: (): Command => ({ tr }) => addColumn(tr, true),
-    /** Deletes the row of every range in a table (the table with its last row). */
+    /** Deletes the rows of every range in a table (the table when they are all its rows). */
     deleteRow: (): Command => ({ tr }) => deleteRow(tr),
-    /** Deletes the column of every range in a table (the table with its last column). */
+    /** Deletes the columns of every range in a table (the table when they are all its columns). */
     deleteColumn: (): Command => ({ tr }) => deleteColumn(tr),
     /** Deletes the innermost table of every range in one. */
     deleteTable: (): Command => ({ tr }) => deleteTable(tr),
@@ -445,7 +538,8 @@ export const table = definePlugin({
     'Shift-Tab': () => ctx.commands.goToPreviousCell(),
   }),
   normalize: ([node, path], tr) => {
-    if (isElement(node) && node.type === TABLE) padRows(node, path, tr)
+    // A moved caption is padded on the next pass (the editor repeats the hooks until nothing changes).
+    if (isElement(node) && node.type === TABLE && !extractCaptions(path, tr)) padRows(node, path, tr)
   },
   parseHTML: [{ tag: 'table' }],
   renderHTML: (_, { options }) => ['table', attrs(options), ['tbody', 0]],
@@ -456,7 +550,9 @@ export const tableRow = definePlugin({
   name: ROW,
   node: { kind: 'block', content: '(tableCell | tableHeader)+', group: [] },
   options: { HTMLAttributes: {} } as TableOptions,
-  parseHTML: [{ tag: 'tr' }],
+  // A caption is read as a marked row (its inline content goes into a cell's paragraph); the table's
+  // normalize hook moves its blocks out before the table, so the caption never takes a row.
+  parseHTML: [{ tag: 'tr' }, { tag: 'caption', getData: () => ({ [CAPTION]: true }) }],
   renderHTML: (_, { options }) => ['tr', attrs(options), 0],
 })
 
@@ -469,12 +565,15 @@ export const tableCell = definePlugin({
   renderHTML: (_, { options }) => ['td', attrs(options), 0],
 })
 
-/** A header cell: `content: 'block+'`, isolating, `<th>`; also a `<td>` inside a `<thead>`. */
+/** Whether the cell's own row is in a `<thead>` (not a cell of a table nested in a header cell). */
+const inThead = (cell: HTMLElement): boolean => cell.parentElement?.parentElement?.localName === 'thead'
+
+/** A header cell: `content: 'block+'`, isolating, `<th>`; also a `<td>` of a `<thead>` row. */
 export const tableHeader = definePlugin({
   name: HEADER,
   node: { kind: 'block', content: 'block+', group: [], isolating: true },
   options: { HTMLAttributes: {} } as TableOptions,
-  parseHTML: [{ tag: 'th' }, { tag: 'td', priority: 60, getData: (el) => (el.closest('thead') ? {} : false) }],
+  parseHTML: [{ tag: 'th' }, { tag: 'td', priority: 60, getData: (el) => (inThead(el) ? {} : false) }],
   renderHTML: (_, { options }) => ['th', attrs(options), 0],
 })
 

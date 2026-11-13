@@ -248,7 +248,7 @@ test('paste an HTML table from the system clipboard (Chromium)', async ({ page, 
   await openTable(page)
   await setCaret(page, [2, 0], 16)
   await page.evaluate(async () => {
-    const html = '<table><tr><td>p1</td><td>p2</td></tr></table>'
+    const html = '<table><caption>Cap</caption><thead><tr><th>h</th><th>i</th></tr></thead><tr><td>p1</td><td>p2</td></tr></table>'
     await navigator.clipboard.write([
       new ClipboardItem({
         'text/html': new Blob([html], { type: 'text/html' }),
@@ -260,7 +260,12 @@ test('paste an HTML table from the system clipboard (Chromium)', async ({ page, 
   await expect(editor(page).locator('table')).toHaveCount(2)
   const doc = await getDoc(page)
   const index = doc.children.findIndex((b, i) => i > 1 && b.type === 'table')
-  await expect.poll(() => grid(page, index)).toEqual([['td:p1', 'td:p2']])
+  await expect.poll(() => grid(page, index)).toEqual([
+    ['th:h', 'th:i'],
+    ['td:p1', 'td:p2'],
+  ])
+  // The caption is a paragraph just before the table, not a row.
+  expect(textOf(doc.children[index - 1]!)).toBe('Cap')
 })
 
 test('a range delete across cells empties the covered text and keeps the cells', async ({ page }) => {

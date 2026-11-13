@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
-import { createSelection, mainRange, type Doc, type ElementNode, type Node, type Path, type Selection } from '@penline/core'
+import { createSelection, definePlugin, mainRange, nodeSelection, type Doc, type ElementNode, type Node, type Path, type Selection } from '@penline/core'
 import { createTestEditor, doc, el, sel, stripIds, txt } from '@penline/core/testing'
 import { bold } from '@penline/bold'
 import { paragraph } from '@penline/paragraph'
@@ -169,10 +169,38 @@ describe('HTML', () => {
     expectDoc(ed, doc(tbl(tr(td('wide'), td('')), tr(td('a'), td('b')))))
   })
 
-  it('keeps the text of a caption', () => {
-    const ed = setup('<table><caption>Cap</caption><tr><td>a</td></tr></table>')
-    expect(ed.getHTML()).toContain('Cap')
-    expect(ed.getHTML()).toContain('<td><p>a</p></td>')
+  it('puts a caption before the table as a paragraph, keeping the header row first', () => {
+    const ed = setup(
+      '<table><caption>Cap <b>bold</b></caption><thead><tr><th>A</th><th>B</th></tr></thead>' +
+        '<tbody><tr><td>a</td><td>b</td></tr></tbody></table>',
+    )
+    expectDoc(ed, doc(p('Cap ', txt('bold', 'bold')), tbl(tr(th('A'), th('B')), tr(td('a'), td('b')))))
+  })
+
+  it('a caption alone leaves an empty table and its text before it', () => {
+    const ed = setup('<p>x</p><table><caption>Cap</caption></table>')
+    expectDoc(ed, doc(p('x'), p('Cap'), tbl(tr(td('')))))
+  })
+
+  it('a pasted caption goes before the pasted table; one undo removes both', () => {
+    const ed = setup(doc(p('x')), caret([0, 0], 1))
+    const dataTransfer = {
+      getData: (type: string) =>
+        type === 'text/html' ? '<table><caption>Cap</caption><tr><th>A</th></tr><tr><td>a</td></tr></table>' : '',
+    } as unknown as DataTransfer
+    expectUndoable(ed, () =>
+      ed.handleIntent({ inputType: 'insertFromPaste', data: null, range: mainRange(ed.state.selection!), dataTransfer }),
+    )
+    ed.handleIntent({ inputType: 'insertFromPaste', data: null, range: mainRange(ed.state.selection!), dataTransfer })
+    const blocks = shape(ed) as { children: { type: string }[] }
+    const at = blocks.children.findIndex((b) => b.type === 'table')
+    expect(stripIds(ed.state.doc.children[at - 1]!)).toEqual(stripIds(p('Cap')))
+    expect(stripIds(ed.state.doc.children[at]!)).toEqual(stripIds(tbl(tr(th('A')), tr(td('a')))))
+  })
+
+  it('a td in a table nested inside a thead cell is a plain cell', () => {
+    const ed = setup('<table><thead><tr><td>H<table><tr><td>in</td></tr></table></td></tr></thead></table>')
+    expectDoc(ed, doc(tbl(tr(th(p('H'), tbl(tr(td('in'))))))))
   })
 
   it('parses a table copied from Google Docs', () => {
@@ -338,6 +366,46 @@ describe('Tab and Shift-Tab', () => {
     ])
   })
 
+  describe('cells without editable text', () => {
+    const atom = definePlugin({ name: 'atom', node: { kind: 'block', atom: true } })
+    const img = (): ElementNode => ({ id: 'img', type: 'atom', data: {} })
+    const setupAtoms = (content: Doc, selection: Selection) =>
+      createTestEditor({ plugins: [paragraph, atom, ...tablePlugins], doc: content, selection })
+
+    it('Tab node-selects the first atom of a cell holding no text, and Tab goes on from there', () => {
+      const ed = setupAtoms(doc(tbl(tr(td('a'), td(img()), td('c')))), caret([0, 0, 0, 0, 0], 0))
+      expect(ed.runKeymap('Tab')).toBe(true)
+      expect(ed.state.selection).toEqual(nodeSelection(ed.state.doc, ed.registry, [0, 0, 1, 0]))
+      expect(ed.runKeymap('Tab')).toBe(true)
+      expect(ed.state.selection).toEqual(sel([0, 0, 2, 0, 0], 0, [0, 0, 2, 0, 0], 1))
+      expect(ed.runKeymap('Shift-Tab')).toBe(true)
+      expect(ed.runKeymap('Shift-Tab')).toBe(true)
+      expect(ed.state.selection).toEqual(sel([0, 0, 0, 0, 0], 0, [0, 0, 0, 0, 0], 1))
+    })
+
+    it('with several ranges such a cell is skipped (a node range is always alone)', () => {
+      const ed = setupAtoms(
+        doc(tbl(tr(td('a'), td(img()), td('c')), tr(td('d'), td('e'), td('f')))),
+        carets([[0, 0, 0, 0, 0], 0], [[0, 1, 0, 0, 0], 0]),
+      )
+      expect(ed.runKeymap('Tab')).toBe(true)
+      expect(ed.state.selection!.ranges).toEqual([
+        { anchor: { path: [0, 0, 2, 0, 0], offset: 0 }, focus: { path: [0, 0, 2, 0, 0], offset: 1 } },
+        { anchor: { path: [0, 1, 1, 0, 0], offset: 0 }, focus: { path: [0, 1, 1, 0, 0], offset: 1 } },
+      ])
+    })
+
+    it('commands work on a node-selected atom in a cell', () => {
+      const ed = setupAtoms(doc(tbl(tr(td('a'), td(img())))), caret([0, 0, 0, 0, 0], 0))
+      const t = ed.createTransaction()
+      t.setSelection(nodeSelection(ed.state.doc, ed.registry, [0, 0, 1, 0]))
+      ed.dispatch(t)
+      expect(ed.state.selection!.ranges[0]!.node).toEqual([0, 0, 1, 0])
+      expect(ed.commands.addRowAfter()).toBe(true)
+      expect((ed.state.doc.children[0] as ElementNode).children).toHaveLength(2)
+    })
+  })
+
   it('in a nested table moves between the inner cells', () => {
     const inner = tbl(tr(td('i'), td('j')))
     const ed = setup(doc(tbl(tr(td(inner), td('o')))), caret([0, 0, 0, 0, 0, 0, 0, 0], 0))
@@ -470,6 +538,60 @@ describe('columns', () => {
     const ed = setup(doc(tbl(tr(td('a'), td('b'), td('c')), tr(td('d'), td('e'), td('f')))), carets([[0, 0, 1, 0, 0], 0], [[0, 1, 1, 0, 0], 0]))
     expect(ed.commands.deleteColumn()).toBe(true)
     expectDoc(ed, doc(tbl(tr(td('a'), td('c')), tr(td('d'), td('f')))))
+  })
+})
+
+describe('a range across cells acts on every row and column between its ends', () => {
+  const big = () =>
+    tbl(tr(td('a'), td('b'), td('c')), tr(td('d'), td('e'), td('f')), tr(td('g'), td('h'), td('i')))
+
+  it('deleteRow deletes every spanned row; the caret goes to the row after them', () => {
+    const ed = setup(doc(big()), sel([0, 1, 2, 0, 0], 1, [0, 0, 1, 0, 0], 0))
+    expectUndoable(ed, () => ed.commands.deleteRow())
+    expect(ed.commands.deleteRow()).toBe(true)
+    expectDoc(ed, doc(tbl(tr(td('g'), td('h'), td('i')))))
+    expect(ed.state.selection).toEqual(caret([0, 0, 1, 0, 0], 0))
+  })
+
+  it('deleteColumn deletes every spanned column', () => {
+    const ed = setup(doc(big()), sel([0, 0, 0, 0, 0], 0, [0, 2, 1, 0, 0], 1))
+    expect(ed.commands.deleteColumn()).toBe(true)
+    expectDoc(ed, doc(tbl(tr(td('c')), tr(td('f')), tr(td('i')))))
+    expect(ed.state.selection).toEqual(caret([0, 2, 0, 0, 0], 0))
+  })
+
+  it('a span over every row or column deletes the table', () => {
+    const ed = setup(doc(big(), p('z')), sel([0, 0, 1, 0, 0], 0, [0, 2, 1, 0, 0], 1))
+    expect(ed.commands.deleteRow()).toBe(true)
+    expectDoc(ed, doc(p('z')))
+    const ed2 = setup(doc(big(), p('z')), sel([0, 1, 0, 0, 0], 0, [0, 1, 2, 0, 0], 1))
+    expect(ed2.commands.deleteColumn()).toBe(true)
+    expectDoc(ed2, doc(p('z')))
+  })
+
+  it('addRowAfter goes below the last spanned row, addRowBefore above the first', () => {
+    const ed = setup(doc(big()), sel([0, 0, 0, 0, 0], 0, [0, 1, 0, 0, 0], 1))
+    expect(ed.commands.addRowAfter()).toBe(true)
+    expect(ed.commands.addRowBefore()).toBe(true)
+    expectDoc(
+      ed,
+      doc(
+        tbl(
+          tr(td(''), td(''), td('')),
+          tr(td('a'), td('b'), td('c')),
+          tr(td('d'), td('e'), td('f')),
+          tr(td(''), td(''), td('')),
+          tr(td('g'), td('h'), td('i')),
+        ),
+      ),
+    )
+  })
+
+  it('addColumnAfter goes right of the last spanned column, addColumnBefore left of the first', () => {
+    const ed = setup(doc(tbl(tr(td('a'), td('b')))), sel([0, 0, 1, 0, 0], 1, [0, 0, 0, 0, 0], 0))
+    expect(ed.commands.addColumnAfter()).toBe(true)
+    expect(ed.commands.addColumnBefore()).toBe(true)
+    expectDoc(ed, doc(tbl(tr(td(''), td('a'), td('b'), td('')))))
   })
 })
 
