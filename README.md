@@ -187,6 +187,7 @@ In JSON, an element whose `type` no plugin knows is kept as an opaque, non-edita
 | `@penline/image` | image block: upload with preview, resize, alt text, safe `src` policy | `@penline/image/react` |
 | `@penline/mention` | `@` mentions with an async suggestion popup | `@penline/mention/react` |
 | `@penline/code-block` | code block with highlight.js highlighting, Tab indent, triple-Enter exit | `@penline/code-block/react` |
+| `@penline/list` | bullet, ordered and task lists: nesting with Tab / Shift-Tab, Enter and Backspace in items, `- ` / `1. ` / `[ ] ` input rules | `@penline/list/react` (task item) |
 
 Undo and redo (`Mod-z`, `Mod-Shift-z`) are built in. Pass `history: false` to turn them off.
 
