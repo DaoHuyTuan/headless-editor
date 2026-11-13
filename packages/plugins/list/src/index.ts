@@ -544,9 +544,10 @@ function splitStep(done: Set<string>): Step {
     const block = elementAt(tr.doc, at.block)!
     const index = at.block[at.block.length - 1]!
     const kids = (item.children ?? []).length
-    // An empty first textblock (the item's only one, or followed by a sublist) lifts the item, with
-    // whatever follows it.
-    if (emptyTextblock(block) && index === 0) return lift(tr, caret(point)) || (deleted ? caret(point) : false)
+    // An empty first textblock followed by nothing but sublists lifts the item, sublists included;
+    // with other content after it, the item is split as usual.
+    const onlyLists = (item.children ?? []).slice(1).every((c) => isElement(c) && LISTS.has(c.type))
+    if (emptyTextblock(block) && index === 0 && onlyLists) return lift(tr, caret(point)) || (deleted ? caret(point) : false)
     if (emptyTextblock(block) && index === kids - 1) {
       // An empty last block after other content becomes an item of its own.
       const data = dataFor(tr, item.type, item.type === TASK_ITEM ? { checked: false } : {})
@@ -568,7 +569,7 @@ function splitStep(done: Set<string>): Step {
  * Enter in a list item, at every range (or only `range`) whose start is in a textblock directly
  * inside an item: deletes the range, then splits the textblock and its item (`tr.split(point, 2)`;
  * the new task item is unchecked). When the item's first textblock is empty (an empty item, or one
- * holding only a sublist after it) the item is lifted instead (`liftListItem`); an empty last
+ * holding only sublists after it; other content splits as usual) the item is lifted instead (`liftListItem`); an empty last
  * textblock after other blocks of the item becomes a new item after it. Other ranges are left alone.
  * False when nothing changed.
  */
