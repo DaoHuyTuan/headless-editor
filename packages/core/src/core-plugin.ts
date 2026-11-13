@@ -111,7 +111,8 @@ function transferTarget(intent: InputIntent, sel: Selection | null): SelectionRa
  * the selection collapsing to that one range. A transfer without usable content is still consumed,
  * so the browser never inserts anything itself. Content that fits nowhere at the target is never
  * inserted in part: a rich slice falls back to the plain-text flavor (one target), and when nothing
- * can be inserted the result is false (no ops), so a caller (or a lower-priority plugin) can tell.
+ * can be inserted the result is false (no ops), so the caller of `handleIntent` can tell. The
+ * fallback parses the text flavor anew, so `transformPasted` runs a second time (on plain text).
  */
 function insertTransfer(intent: InputIntent, editor: Editor): boolean {
   const transfer = intent.dataTransfer
