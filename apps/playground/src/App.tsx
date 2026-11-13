@@ -15,7 +15,14 @@ import { useStory } from './use-story'
 
 // Module-level: the same identities on every render, so `useEditor` never re-applies the options
 // (an inline object would re-render every node view of the type).
-const nodeViews = { image: PlaygroundImageView, mention: PlaygroundMentionView, codeBlock: CodeBlockView, ...toggleNodeViews }
+// `?nativeToggle=1` leaves toggles to their renderHTML (`<details>` / `<summary>`, no React view).
+const nativeToggle = new URLSearchParams(window.location.search).get('nativeToggle') === '1'
+const nodeViews = {
+  image: PlaygroundImageView,
+  mention: PlaygroundMentionView,
+  codeBlock: CodeBlockView,
+  ...(nativeToggle ? {} : toggleNodeViews),
+}
 const pluginOptions = { image: { upload: fakeUpload, onUploadError }, mention: { fetchUsers } }
 const suggestionClassNames = {
   popup: 'z-10 mt-0.5 min-w-35 rounded border border-neutral-300 bg-white shadow-md',

@@ -461,6 +461,67 @@ describe('Delete', () => {
     const ed = setup(doc(tg('S', [p('a')])), caret([0, 0, 0], 1))
     expect(ed.runKeymap('Delete')).toBe(false)
   })
+
+  it('before a closed toggle removes an empty paragraph and goes to the summary start', () => {
+    const ed = setup(doc(p(''), tg('S', [p('hidden')], false)), caret([0, 0], 0))
+    expect(ed.runKeymap('Delete')).toBe(true)
+    expect(shape(ed)).toEqual(['toggle[closed](toggleSummary("S"), toggleBody(paragraph("hidden")))'])
+    expect(ed.state.selection).toEqual(caret([0, 0, 0], 0))
+  })
+
+  it('before a closed toggle only moves the caret from a paragraph with text (the summary stays)', () => {
+    const ed = setup(doc(p('x'), tg('S', [p('hidden')], false)), caret([0, 0], 1))
+    expect(ed.runKeymap('Delete')).toBe(true)
+    expect(shape(ed)).toEqual(['paragraph("x")', 'toggle[closed](toggleSummary("S"), toggleBody(paragraph("hidden")))'])
+    expect(ed.state.selection).toEqual(caret([1, 0, 0], 0))
+  })
+
+  it('before an open toggle is the editor delete', () => {
+    const ed = setup(doc(p('x'), tg('S')), caret([0, 0], 1))
+    expect(ed.runKeymap('Delete')).toBe(false)
+  })
+
+  it('the deleteContentForward intent behaves the same', () => {
+    const ed = setup(doc(tg('S', [p('hidden')], false)), caret([0, 0, 0], 1))
+    const before = ed.state
+    expect(ed.handleIntent({ inputType: 'deleteContentForward', data: null, range: null })).toBe(true)
+    expect(ed.state.doc).toBe(before.doc)
+    const ed2 = setup(doc(p('x'), tg('S', [p('hidden')], false)), caret([0, 0], 1))
+    expect(ed2.handleIntent({ inputType: 'deleteContentForward', data: null, range: null })).toBe(true)
+    expect(shape(ed2)[0]).toBe('paragraph("x")')
+    expect(ed2.state.selection).toEqual(caret([1, 0, 0], 0))
+  })
+})
+
+describe('native <details> without node views', () => {
+  it('a click on a summary does not toggle the DOM behind the model', () => {
+    const ed = setup(doc(tg('S', [p('a')], false)), caret([0, 0, 0], 0))
+    const root = document.createElement('div')
+    document.body.append(root)
+    ed.mount(root)
+    const details = root.querySelector('details')!
+    const summary = details.querySelector('summary')!
+    expect(details.open).toBe(false)
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    summary.dispatchEvent(click)
+    // happy-dom flips `open` even for a prevented click; browsers do not (e2e "native <details>").
+    expect(click.defaultPrevented).toBe(true)
+    // The commands are the way to open it: the DOM follows the model.
+    ed.commands.toggleOpen([0])
+    expect(root.querySelector('details')!.open).toBe(true)
+    ed.destroy()
+  })
+
+  it('a click elsewhere is left alone', () => {
+    const ed = setup(doc(p('x')), caret([0, 0], 0))
+    const root = document.createElement('div')
+    document.body.append(root)
+    ed.mount(root)
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true })
+    root.querySelector('p')!.dispatchEvent(click)
+    expect(click.defaultPrevented).toBe(false)
+    ed.destroy()
+  })
 })
 
 describe('input rule', () => {
@@ -490,12 +551,46 @@ describe('input rule', () => {
   })
 })
 
+/** Pastes clipboard flavors (MIME type to value) at the selection through the paste intent. */
+function paste(ed: Ed, data: Record<string, string>) {
+  const dataTransfer = { getData: (t: string) => data[t] ?? '' } as unknown as DataTransfer
+  return ed.handleIntent({ inputType: 'insertFromPaste', data: null, range: mainRange(ed.state.selection!), dataTransfer })
+}
+
 describe('paste', () => {
   it('pastes <details> HTML from another app as a toggle', () => {
     const ed = setup(doc(p('')), caret([0, 0], 0))
-    const html = '<details open><summary>Pasted</summary><p>one</p><p>two</p></details>'
-    const dataTransfer = { getData: (t: string) => (t === 'text/html' ? html : '') } as unknown as DataTransfer
-    ed.handleIntent({ inputType: 'insertFromPaste', data: null, range: mainRange(ed.state.selection!), dataTransfer })
+    paste(ed, { 'text/html': '<details open><summary>Pasted</summary><p>one</p><p>two</p></details>' })
     expect(view(ed.getJSON() as Doc)).toContain('toggle(toggleSummary("Pasted"), toggleBody(paragraph("one"), paragraph("two")))')
+  })
+
+  it('HTML blocks pasted in a summary: the first line joins the summary, the others open the body', () => {
+    const ed = setup(doc(tg('abcd', [p('x')], false)), caret([0, 0, 0], 2))
+    expect(paste(ed, { 'text/html': '<p>1</p><p>2</p><p>3</p>', 'text/plain': '1\n2\n3' })).toBe(true)
+    expect(shape(ed)).toEqual(['toggle(toggleSummary("ab1"), toggleBody(paragraph("2"), paragraph("3cd"), paragraph("x")))'])
+    expect(ed.state.selection).toEqual(caret([0, 1, 1, 0], 1))
+    // One undo step.
+    ed.commands.undo()
+    expect(shape(ed)).toEqual(['toggle[closed](toggleSummary("abcd"), toggleBody(paragraph("x")))'])
+    expect(ed.state.selection).toEqual(caret([0, 0, 0], 2))
+  })
+
+  it('plain-text lines pasted at the summary end', () => {
+    const ed = setup(doc(tg('S')), caret([0, 0, 0], 1))
+    expect(paste(ed, { 'text/plain': 'one\ntwo' })).toBe(true)
+    expect(shape(ed)).toEqual(['toggle(toggleSummary("Sone"), toggleBody(paragraph("two")))'])
+    expect(ed.state.selection).toEqual(caret([0, 1, 0, 0], 3))
+  })
+
+  it('a single block pasted in a summary joins it', () => {
+    const ed = setup(doc(tg('S')), caret([0, 0, 0], 1))
+    expect(paste(ed, { 'text/html': '<p>more</p>' })).toBe(true)
+    expect(shape(ed)).toEqual(['toggle(toggleSummary("Smore"), toggleBody(paragraph("")))'])
+  })
+
+  it('a selection in the summary is replaced', () => {
+    const ed = setup(doc(tg('abcd')), sel([0, 0, 0], 1, [0, 0, 0], 3))
+    expect(paste(ed, { 'text/plain': 'X\nY' })).toBe(true)
+    expect(shape(ed)).toEqual(['toggle(toggleSummary("aX"), toggleBody(paragraph("Yd"), paragraph("")))'])
   })
 })

@@ -76,21 +76,39 @@ export function useToggle(props: ToggleProps): ToggleApi {
 
 /**
  * Whether the toggle holding a body node view is open (true when the body is not in a toggle).
- * Subscribed to the editor: the body view re-renders when its toggle opens or closes.
+ * Subscribed to the editor: the body view re-renders when its toggle opens or closes. Cheap per
+ * transaction: the result is reused while the doc is the same, and the body's last path is reused
+ * while it still holds this body (O(depth)); only a moved body is looked up again (`getPos`).
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
 export function useToggleBodyOpen(props: ToggleBodyProps): boolean {
   const { editor, getPos } = props
+  const id = props.node.id
+  const cache = useRef<{ doc: EditorState['doc']; path: Path | null; open: boolean } | null>(null)
   const selector = useCallback(
     (state: EditorState): boolean => {
-      const path = getPos()
-      if (!path || path.length < 2) return true
-      const parent = getNode(state.doc, parentPath(path))
-      return !(isElement(parent) && parent.type === 'toggle' && parent.data.open === false)
+      const last = cache.current
+      if (last && last.doc === state.doc) return last.open
+      let path = last?.path ?? null
+      if (!path || nodeIdAt(state, path) !== id) path = getPos()
+      const parent = path && path.length >= 2 ? getNode(state.doc, parentPath(path)) : null
+      const open = !(parent && isElement(parent) && parent.type === 'toggle' && parent.data.open === false)
+      cache.current = { doc: state.doc, path, open }
+      return open
     },
-    [getPos],
+    [getPos, id],
   )
   return useEditorState(editor, selector)
+}
+
+/** The id of the element at `path` in the state's doc, or null. */
+function nodeIdAt(state: EditorState, path: Path): string | null {
+  try {
+    const n = getNode(state.doc, path)
+    return isElement(n) ? n.id : null
+  } catch {
+    return null
+  }
 }
 
 const ToggleContext = createContext<ToggleApi | null>(null)
@@ -190,18 +208,25 @@ export type ToggleBodyViewProps = ToggleBodyProps & { className?: string }
  */
 export function ToggleBodyView({ className, ...props }: ToggleBodyViewProps) {
   const open = useToggleBodyOpen(props)
+  const { editor } = props
   const ref = useRef<HTMLDivElement>(null)
   // The editor may have put the caret in the body while it was still hidden (Enter at a closed
-  // summary's end): WebKit then keeps typing at the next visible position. Selecting the same range
-  // again once the body shows puts the caret where the DOM selection says.
+  // summary's end): WebKit then keeps typing at the next visible position. Once the body shows, the
+  // same DOM range is selected again so WebKit places the caret there. `view.refreshSelection()` is
+  // not enough: it keeps a DOM selection that already maps to the model selection.
+  const wasOpen = useRef(open)
   useLayoutEffect(() => {
+    const opened = open && !wasOpen.current
+    wasOpen.current = open
+    const view = editor.view
     const el = ref.current
     const selection = el?.ownerDocument.getSelection()
-    if (!open || !el || !selection || selection.rangeCount === 0 || !el.contains(selection.anchorNode)) return
+    if (!opened || !view || view.composing || !el || !selection || selection.rangeCount === 0) return
+    if (!el.contains(selection.anchorNode) || !view.root.contains(el.ownerDocument.activeElement)) return
     const range = selection.getRangeAt(0)
     selection.removeAllRanges()
     selection.addRange(range)
-  }, [open])
+  }, [open, editor])
   return (
     <div ref={ref} data-penline-toggle-body="" hidden={!open} className={className}>
       <NodeContent />

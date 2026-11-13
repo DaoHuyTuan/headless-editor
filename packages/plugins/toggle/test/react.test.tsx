@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { StrictMode } from 'react'
-import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Doc, Editor, Selection } from '@penline/core'
-import { doc, el, sel, txt } from '@penline/core/testing'
+import { findPathById, type Doc, type Editor, type ElementNode, type NodeViewPropsOf, type Selection } from '@penline/core'
+import { createTestEditor, doc, el, sel, txt } from '@penline/core/testing'
 import { paragraph } from '@penline/paragraph'
 import { EditorContent, useEditor } from '@penline/react'
-import { togglePlugins } from '../src/index'
-import { toggleNodeViews } from '../src/react'
+import { toggleBody, togglePlugins } from '../src/index'
+import { toggleNodeViews, useToggleBodyOpen } from '../src/react'
 
 let errors: ReturnType<typeof vi.spyOn>
 let warns: ReturnType<typeof vi.spyOn>
@@ -99,5 +99,35 @@ describe('ToggleView', () => {
     expect(t.body(1).hidden).toBe(false)
     act(() => void t.editor().commands.undo())
     expect(t.body(1).hidden).toBe(true)
+  })
+})
+
+describe('useToggleBodyOpen', () => {
+  it('looks the body up again only when it moved, not on every transaction', () => {
+    const editor = createTestEditor({ plugins, doc: doc(p('x'), tg('S', [p('a')])), selection: sel([0, 0], 0) })
+    const bodyNode = (editor.state.doc.children[1] as ElementNode).children![1] as ElementNode
+    const getPos = vi.fn(() => findPathById(editor.state.doc, bodyNode.id))
+    const props = { editor, getPos, node: bodyNode } as unknown as NodeViewPropsOf<typeof toggleBody>
+    const { result } = renderHook(() => useToggleBodyOpen(props))
+    expect(result.current).toBe(true)
+    const calls = getPos.mock.calls.length
+    // Selection-only transactions and edits that keep its path: no lookup.
+    for (let i = 0; i < 5; i++)
+      act(() => editor.dispatch(editor.createTransaction().setSelection(sel([0, 0], i % 2)).setMeta('addToHistory', false)))
+    act(() => void editor.commands.insertText('y'))
+    expect(getPos.mock.calls.length).toBe(calls)
+    act(() => void editor.commands.setToggleOpen(false, [1]))
+    expect(result.current).toBe(false)
+    expect(getPos.mock.calls.length).toBe(calls)
+    // A block inserted before it moves it: one lookup, then the new path is reused.
+    act(() =>
+      editor.dispatch(
+        editor.createTransaction().insertNode([0], { id: 'new', type: 'paragraph', data: {}, children: [{ text: '', marks: [] }] }),
+      ),
+    )
+    expect(getPos.mock.calls.length).toBe(calls + 1)
+    act(() => void editor.commands.setToggleOpen(true, [2]))
+    expect(result.current).toBe(true)
+    expect(getPos.mock.calls.length).toBe(calls + 1)
   })
 })

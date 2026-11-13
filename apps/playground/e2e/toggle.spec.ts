@@ -131,6 +131,30 @@ test('pasting <details> HTML from another app gives a toggle', async ({ page }) 
   expect(index).toBeGreaterThanOrEqual(0)
 })
 
+test('pasting lines into a summary keeps the first there and opens the body for the rest', async ({ page }) => {
+  await openScenario(page, 'toggle')
+  await setCaret(page, [1, 0, 0], 'Collapsed'.length)
+  expect(await pasteHTML(page, '<p>one</p><p>two</p>')).toBe(true)
+  await expect.poll(async () => (await shape(page))[1]).toBe(
+    'toggle(toggleSummary("Collapsedone"), toggleBody(paragraph("two"), paragraph("Hidden until opened.")))',
+  )
+  await expect(body(page, 1)).toBeVisible()
+})
+
+test('native <details> without node views: a summary click places the caret, never toggles the DOM alone', async ({ page }) => {
+  await openPlayground(page, '/?nativeToggle=1#/toggle/basic')
+  const details = page.locator('[data-testid=editor] details')
+  await expect(details).toHaveCount(2)
+  await expect(details.nth(1)).not.toHaveAttribute('open')
+  await details.nth(1).locator('summary').click()
+  await expect(details.nth(1)).not.toHaveAttribute('open')
+  await expect.poll(async () => (await getSelection(page))?.anchor.path).toEqual([1, 0, 0])
+  // The model drives it: a command opens the DOM too.
+  await page.evaluate(() => window.editor.commands.toggleOpen([1]))
+  await expect(details.nth(1)).toHaveAttribute('open', '')
+  expect((await shape(page))[1]).toMatch(/^toggle\(/)
+})
+
 test('the toolbar button wraps the paragraph', async ({ page }) => {
   await openPlayground(page)
   await focusEnd(page)

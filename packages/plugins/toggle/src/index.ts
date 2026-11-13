@@ -23,6 +23,8 @@ import {
   isCollapsed,
   isElement,
   isNodeRange,
+  isNodeSelection,
+  mainRange,
   isText,
   mergeAttrs,
   nextPath,
@@ -36,6 +38,7 @@ import {
   type Doc,
   type ElementNode,
   type HTMLAttributes,
+  type InputIntent,
   type Node,
   type Path,
   type PluginContext,
@@ -45,7 +48,7 @@ import {
   type TextNode,
   type Transaction,
 } from '@penline/core'
-import { blockAt, childrenAt, fits, typeAt, validContent } from '@penline/core/internal'
+import { FRAGMENT_MIME, blockAt, childrenAt, fits, isBlock, parseSliceFromClipboard, typeAt, validContent } from '@penline/core/internal'
 
 /** The `data` of a toggle node. */
 export interface ToggleData {
@@ -296,53 +299,27 @@ function setOpen(tr: Transaction, decide: (open: boolean) => boolean, at?: Path)
 type Rule = (tr: Transaction, r: SelectionRange) => SelectionRange | false
 
 /**
- * Enter in a summary (a selection inside it is deleted first):
- * - empty summary of an empty toggle: unwraps it (one empty paragraph);
- * - at the end: opens the toggle and goes to the body start (its first block when that is an empty
- *   textblock, else a new default block inserted there);
- * - at the start of a non-empty summary: a default block before the toggle (when the parent takes it);
- * - in the middle: the rest of the summary moves into a new default block at the body start.
+ * Moves the caret at `point` in the summary `S` of the toggle `T` to the body start and opens the
+ * toggle: at the summary end, into the body's first block when that is an empty textblock, else
+ * into a new default block inserted there; elsewhere, the rest of the summary moves into a new
+ * default block at the body start. The caret there, or null (no ops) when the default block cannot
+ * hold the rest.
  */
-const enterRule: Rule = (tr, r) => {
-  const at = summaryAt(tr, r)
-  if (!at) return false
+function toBody(tr: Transaction, T: Path, S: Path, point: Point): Point | null {
   const { registry } = tr
-  const { toggle: T, summary: S } = at
   const block = defaultBlock(registry)
-  if (!block) return false
-  let point = r.anchor
-  if (!isCollapsed(r)) {
-    const start = toRange(r).start
-    const from = tr.ops.length
-    tr.deleteRange(r)
-    point = mapPoint(tr, start, from) ?? start
-  }
-  if (isEmptyToggle(registry, elAt(tr.doc, T)) && unwrapAt(tr, T)) {
-    const pt = firstTextPoint(tr.doc, T)
-    return pt ? caretRange(pt) : false
-  }
-  const end = lastTextPoint(tr.doc, S)
+  if (!block) return null
   const body = [...T, 1]
+  const end = lastTextPoint(tr.doc, S)
   if (end && pointEquals(point, end)) {
     openAt(tr, T, true)
     if (!isEmptyTextblock(registry, elAt(tr.doc, [...body, 0]))) tr.insertNode([...body, 0], block)
-    const pt = firstTextPoint(tr.doc, [...body, 0])
-    return pt ? caretRange(pt) : false
+    return firstTextPoint(tr.doc, [...body, 0])
   }
-  const start = firstTextPoint(tr.doc, S)
-  if (start && pointEquals(point, start)) {
-    const toggleNode = elAt(tr.doc, T)!
-    if (acceptsInstead(tr.doc, registry, T, [block, toggleNode])) {
-      const from = tr.ops.length
-      tr.insertNode(T, block)
-      return caretRange(mapPoint(tr, point, from) ?? point)
-    }
-  }
-  // Middle: split the summary like the core's block split, then move the new block into the body.
+  // Split the summary like the core's block split, then move the new block into the body.
   const text = getNode(tr.doc as Doc, point.path) as TextNode
   const index = point.path[S.length]!
-  // A rest the default block cannot hold stays: Enter is consumed (a split summary is not valid).
-  if (!validContent(registry, block.type, (elAt(tr.doc, S)!.children ?? []).slice(index))) return caretRange(point)
+  if (!validContent(registry, block.type, (elAt(tr.doc, S)!.children ?? []).slice(index))) return null
   let path = point.path
   let position = point.offset
   tr.apply({ type: 'split_node', path, position, properties: { marks: text.marks } })
@@ -356,8 +333,47 @@ const enterRule: Rule = (tr, r) => {
   // The new block is at T/1 and the body at T/2 (paths in the tree before the move).
   tr.apply({ type: 'move_node', path: [...T, 1], newPath: [...T, 2, 0] })
   openAt(tr, T, true)
-  const pt = firstTextPoint(tr.doc, [...body, 0])
-  return pt ? caretRange(pt) : false
+  return firstTextPoint(tr.doc, [...body, 0])
+}
+
+/** The caret after deleting `r` (a no-op for a caret): where its start maps to. */
+function deleteFirst(tr: Transaction, r: SelectionRange): Point {
+  if (isCollapsed(r)) return r.anchor
+  const start = toRange(r).start
+  const from = tr.ops.length
+  tr.deleteRange(r)
+  return mapPoint(tr, start, from) ?? start
+}
+
+/**
+ * Enter in a summary (a selection inside it is deleted first):
+ * - empty summary of an empty toggle: unwraps it (one empty paragraph);
+ * - at the start of a non-empty summary: a default block before the toggle (when the parent takes it);
+ * - elsewhere: `toBody` (at the end, the caret goes to the body start; in the middle, the rest of
+ *   the summary moves there). A rest the default block cannot hold stays: Enter is consumed.
+ */
+const enterRule: Rule = (tr, r) => {
+  const at = summaryAt(tr, r)
+  if (!at) return false
+  const { registry } = tr
+  const { toggle: T, summary: S } = at
+  const point = deleteFirst(tr, r)
+  if (isEmptyToggle(registry, elAt(tr.doc, T)) && unwrapAt(tr, T)) {
+    const pt = firstTextPoint(tr.doc, T)
+    return pt ? caretRange(pt) : false
+  }
+  const start = firstTextPoint(tr.doc, S)
+  const end = lastTextPoint(tr.doc, S)
+  const block = defaultBlock(registry)
+  if (block && start && pointEquals(point, start) && !(end && pointEquals(point, end))) {
+    if (acceptsInstead(tr.doc, registry, T, [block, elAt(tr.doc, T)!])) {
+      const from = tr.ops.length
+      tr.insertNode(T, block)
+      return caretRange(mapPoint(tr, point, from) ?? point)
+    }
+  }
+  const pt = toBody(tr, T, S, point)
+  return caretRange(pt ?? point)
 }
 
 /**
@@ -396,13 +412,35 @@ const backspaceRule: Rule = (tr, r) => {
   return caretRange(end)
 }
 
-/** Delete at the end of a closed toggle's summary: consumed, nothing changes (it would join hidden content). */
+/**
+ * Delete at the end of a textblock, the mirror of `backspaceRule` around closed toggles:
+ * - at the end of a closed toggle's summary: consumed, nothing changes (it would join hidden content);
+ * - at the end of a block right before a closed toggle: an empty textblock is removed (when its
+ *   parent stays valid) and the caret goes to that toggle's summary start; a non-empty one only moves
+ *   the caret there (the summary is never pulled out of its toggle).
+ */
 const deleteRule: Rule = (tr, r) => {
-  if (!isCollapsed(r)) return false
+  if (isNodeRange(r) || !isCollapsed(r)) return false
+  const { registry } = tr
   const at = summaryAt(tr, r)
-  if (!at || elAt(tr.doc, at.toggle)?.data.open !== false) return false
-  const end = lastTextPoint(tr.doc, at.summary)
-  return end && pointEquals(r.anchor, end) ? r : false
+  if (at) {
+    if (elAt(tr.doc, at.toggle)?.data.open !== false) return false
+    const end = lastTextPoint(tr.doc, at.summary)
+    return end && pointEquals(r.anchor, end) ? r : false
+  }
+  const B = textblockAt(tr.doc, registry, r.anchor)
+  const end = B && lastTextPoint(tr.doc, B)
+  if (!B || !end || !pointEquals(r.anchor, end)) return false
+  const next = nextPath(B)
+  const toggleNode = elAt(tr.doc, next)
+  if (toggleNode?.type !== NAME || toggleNode.data.open !== false) return false
+  if (isEmptyTextblock(registry, elAt(tr.doc, B)) && acceptsInstead(tr.doc, registry, B, [])) {
+    tr.removeNode(B)
+    const pt = firstTextPoint(tr.doc, [...B, 0])
+    return pt ? caretRange(pt) : false
+  }
+  const pt = firstTextPoint(tr.doc, [...next, 0])
+  return pt ? caretRange(pt) : false
 }
 
 /**
@@ -444,6 +482,49 @@ function run(ctx: Ctx, edit: (tr: Transaction) => boolean): boolean {
   return ctx.editor.state !== before
 }
 
+/**
+ * Paste of blocks with one caret (or selection) in a summary. A summary holds one line, so the
+ * editor's fitter would place nothing: the first textblock's inline content goes into the summary
+ * at the caret, and the other blocks go to the body start (`toBody`, opening the toggle; the rest of
+ * the summary after the caret follows the last pasted block, as a paragraph split would). Inline
+ * content, other targets and multi-range pastes are left to the editor. Acts on the main (only) range
+ * on purpose.
+ */
+function pasteIntoSummary(intent: InputIntent, ctx: Ctx): boolean {
+  const { editor } = ctx
+  const transfer = intent.dataTransfer
+  const sel = editor.state.selection
+  if (!transfer || !sel || sel.ranges.length !== 1 || isNodeSelection(sel)) return false
+  const r = sel.ranges[0]!
+  if (!summaryAt(editor.createTransaction(), r)) return false
+  const { registry } = editor
+  const slice = parseSliceFromClipboard(editor, {
+    json: transfer.getData(FRAGMENT_MIME),
+    html: transfer.getData('text/html'),
+    text: transfer.getData('text/plain'),
+  })
+  const content = slice.content
+  if (content.length === 0 || !isBlock(content[0], registry)) return false
+  const tr = editor.createTransaction()
+  tr.meta.origin = 'paste'
+  tr.meta.inputType = intent.inputType
+  let caret = deleteFirst(tr, r)
+  const [first] = content
+  const inline = isElement(first!) && registry.isTextblock(first.type) ? (first.children ?? []) : null
+  const others = inline ? content.slice(1) : content
+  if (inline && inline.length > 0) {
+    tr.insertFragment(inline, caretRange(caret))
+    caret = tr.selection ? mainRange(tr.selection).focus : caret
+  }
+  const at = summaryAt(tr, caretRange(caret))
+  if (others.length > 0 && at) {
+    const start = toBody(tr, at.toggle, at.summary, caret)
+    if (start) tr.insertFragment(others, caretRange(start))
+  }
+  if (tr.rejected === null && tr.ops.length > 0) editor.dispatch(tr)
+  return true
+}
+
 // ---- HTML ----
 
 const isTag = (n: globalThis.Node, tag: string): n is HTMLElement =>
@@ -454,6 +535,10 @@ const isTag = (n: globalThis.Node, tag: string): n is HTMLElement =>
  * existing one, or a new one), in order. Other apps write the blocks directly after the summary, and
  * the schema places only the first of them (the toggle takes a single body). The element comes from
  * the throwaway document the HTML was parsed into.
+ *
+ * TEMPORARY: works around a core gap (the content rule wraps the first misfit block after the
+ * summary into a body and drops the text of the next ones). Remove once the core places such runs
+ * into the previous wrapper.
  */
 function gatherBody(el: HTMLElement): void {
   const kids = Array.from(el.childNodes)
@@ -486,8 +571,10 @@ function gatherBody(el: HTMLElement): void {
  *   summary end.
  *
  * Keys (Enter / Shift-Enter, Backspace, Delete; `insertParagraph`, `insertLineBreak` and
- * `deleteContentBackward` intents too), per range, the editor's default edit at the other ranges:
- * see `enterRule`, `backspaceRule` and `deleteRule`. Input rule: `>> ` at the start of a paragraph
+ * `deleteContentBackward` / `deleteContentForward` intents too), per range, the editor's default
+ * edit at the other ranges: see `enterRule`, `backspaceRule` and `deleteRule`. A paste of blocks
+ * into a summary: `pasteIntoSummary`. Without node views, a click on a native `<summary>` never
+ * toggles the `<details>` in the DOM alone (`onMount`). Input rule: `>> ` at the start of a paragraph
  * wraps it (`> ` is the blockquote's).
  */
 export const toggle = definePlugin({
@@ -571,7 +658,21 @@ export const toggle = definePlugin({
   onBeforeInput: (intent, ctx) => {
     if (intent.inputType === 'insertParagraph' || intent.inputType === 'insertLineBreak') return run(ctx, enter)
     if (intent.inputType === 'deleteContentBackward') return run(ctx, backspace)
+    if (intent.inputType === 'deleteContentForward') return run(ctx, forwardDelete)
+    if (intent.inputType === 'insertFromPaste') return pasteIntoSummary(intent, ctx)
     return false
+  },
+  // Without a node view the toggle is a native `<details>`: a click on its `<summary>` would open or
+  // close it in the DOM only (the model, the source of truth, would not change). The click still
+  // places the caret (that happens on mousedown); open and close go through the commands.
+  onMount: (_ctx, view) => {
+    const onClick = (e: MouseEvent) => {
+      const target = e.target instanceof Element ? e.target : null
+      const summary = target?.closest('summary')
+      if (summary && summary.parentElement?.tagName.toLowerCase() === 'details' && view.root.contains(summary)) e.preventDefault()
+    }
+    view.root.addEventListener('click', onClick)
+    return () => view.root.removeEventListener('click', onClick)
   },
   inputRules: [
     {
