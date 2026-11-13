@@ -61,6 +61,26 @@ body {
   background: var(--color-neutral-100);
   border-radius: 2px;
 }
+/* Table (@penline/table): plain table DOM, no view. */
+.editor table {
+  margin: 0 0 8px;
+  border-collapse: collapse;
+}
+.editor td,
+.editor th {
+  min-width: 4em;
+  padding: 2px 6px;
+  border: 1px solid var(--color-neutral-300);
+  vertical-align: top;
+}
+.editor th {
+  background: var(--color-neutral-100);
+  text-align: left;
+}
+.editor td > p,
+.editor th > p {
+  margin: 0;
+}
 /* Code block (@penline/code-block/react): language select above a <pre>. */
 .editor [data-penline-code-block] {
   margin: 0 0 8px;

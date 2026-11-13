@@ -12,6 +12,7 @@ export type StoryId =
   | 'mention'
   | 'codeBlock'
   | 'blockquote'
+  | 'table'
 
 export interface Story {
   id: StoryId
@@ -190,6 +191,18 @@ export const stories: readonly Story[] = [
     title: 'Blockquote',
     description: "Type '> ' to quote a paragraph; Enter in an empty quote paragraph and Backspace at its start leave the quote.",
     content: blockquoteDoc,
+  },
+  {
+    id: 'table',
+    group: 'Table',
+    slug: 'basic',
+    title: 'Table',
+    description: 'Type in cells; Tab and Shift+Tab move between them, Tab in the last cell adds a row.',
+    content:
+      '<p>Before the table.</p>' +
+      '<table><thead><tr><th>Name</th><th>Role</th></tr></thead>' +
+      '<tbody><tr><td>Ada</td><td>Engineer</td></tr><tr><td>Linus</td><td>Maintainer</td></tr></tbody></table>' +
+      '<p>After the table.</p>',
   },
 ]
 

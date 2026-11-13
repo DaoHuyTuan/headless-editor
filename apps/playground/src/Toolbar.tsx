@@ -99,6 +99,15 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
         data-testid="image-file"
         onChange={pickImages}
       />
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="table"
+        onMouseDown={keepFocus}
+        onClick={() => editor.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true })}
+      >
+        Table
+      </button>
       <button type="button" className={BUTTON} data-testid="undo" onMouseDown={keepFocus} onClick={() => editor.commands.undo()}>
         Undo
       </button>
