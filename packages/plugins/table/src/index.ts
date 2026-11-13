@@ -27,7 +27,7 @@ import {
   type SelectionRange,
   type Transaction,
 } from '@penline/core'
-import { childrenAt, typeAt, validContent } from '@penline/core/internal'
+import { acceptsAt, childrenAt, defaultNodeAt, editableTextEntries, isOpaque } from '@penline/core/internal'
 
 export interface TableOptions {
   /** Extra attributes merged into the element (`<table>`, `<tr>`, `<td>` or `<th>`). */
@@ -126,35 +126,21 @@ function firstOpaque(doc: ReadDoc, registry: Registry, path: Path): Path | null 
   return null
 }
 
-/** The first text point below `path` (editable texts only: opaque elements are skipped), or null. */
+/** The first text point in the element at `path` (editable texts only: opaque elements are skipped), or null. */
 function firstPoint(doc: ReadDoc, registry: Registry, path: Path): Point | null {
   const node = getNode(doc, path)
   if (isText(node)) return { path, offset: 0 }
-  if (!isElement(node) || isOpaque(node, registry)) return null
-  const kids = node.children ?? []
-  for (let i = 0; i < kids.length; i++) {
-    const p = firstPoint(doc, registry, [...path, i])
-    if (p) return p
-  }
+  for (const [, rel] of editableTextEntries(node, registry)) return { path: [...path, ...rel], offset: 0 }
   return null
 }
 
-/** The last text point below `path`, at the end of its text, or null. */
+/** The last text point in the element at `path`, at the end of its text, or null. */
 function lastPoint(doc: ReadDoc, registry: Registry, path: Path): Point | null {
   const node = getNode(doc, path)
   if (isText(node)) return { path, offset: node.text.length }
-  if (!isElement(node) || isOpaque(node, registry)) return null
-  const kids = node.children ?? []
-  for (let i = kids.length - 1; i >= 0; i--) {
-    const p = lastPoint(doc, registry, [...path, i])
-    if (p) return p
-  }
-  return null
-}
-
-function isOpaque(node: ReadElement, registry: Registry): boolean {
-  const spec = registry.node(node.type)
-  return !spec || !!spec.atom
+  let last: Point | null = null
+  for (const [text, rel] of editableTextEntries(node, registry)) last = { path: [...path, ...rel], offset: text.text.length }
+  return last
 }
 
 /** A range over the whole content of the cell at `path` (a caret in an empty cell), or null. */
@@ -268,12 +254,10 @@ function removeTable(tr: Transaction, path: Path): SelectionRange | null {
   const { registry } = tr
   const parent = path.slice(0, -1)
   const index = path[path.length - 1]!
-  const owner = typeAt(tr.doc, parent)
-  const rest = childrenAt(tr.doc, parent).filter((_, i) => i !== index)
   let filler: ElementNode | null = null
-  if (!validContent(registry, owner, rest)) {
-    filler = registry.createAndFill(registry.defaultBlock)
-    if (!filler || !validContent(registry, owner, [...rest.slice(0, index), filler, ...rest.slice(index)])) return null
+  if (!acceptsAt(tr, parent, index, 1, [])) {
+    filler = defaultNodeAt(tr, parent, index, 1)
+    if (!acceptsAt(tr, parent, index, 1, [filler])) return null
   }
   tr.removeNode(path)
   if (filler) tr.insertNode(path, filler)
