@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest'
 import { createSelection, definePlugin, mainRange } from '@penline/core'
-import type { Doc, ElementNode, Node, Selection } from '@penline/core'
+import type { AnyPlugin, Doc, ElementNode, Node, Selection } from '@penline/core'
 import { createTestEditor, doc, el, sel, stripIds, txt } from '@penline/core/testing'
 import { bold } from '@penline/bold'
 import { paragraph } from '@penline/paragraph'
@@ -225,5 +225,80 @@ describe('node type', () => {
   it('is a block container', () => {
     const { ed } = setup(doc(q(p('a'))), caret([0, 0, 0], 0))
     expect((ed.state.doc.children[0] as ElementNode).type).toBe('blockquote')
+  })
+})
+
+const list = definePlugin({ name: 'bulletList', node: { kind: 'block', content: 'listItem+' } })
+const item = definePlugin({ name: 'listItem', node: { kind: 'block', content: 'paragraph block*', group: [] } })
+const ul = (...children: Node[]) => el('bulletList', ...children)
+const li = (...children: Node[]) => el('listItem', ...children)
+
+function setupNested(content: Doc, selection: Selection, extra: AnyPlugin[] = []) {
+  const ed = createTestEditor({ plugins: [paragraph, list, item, ...extra, blockquote], doc: content, selection })
+  return { ed, json: () => stripIds(ed.getJSON()) }
+}
+
+describe('toggleBlockquote undoes the nearest quote (as isActive reports it)', () => {
+  it('a caret in a list inside a quote lifts the whole list out of the quote', () => {
+    const start = caret([0, 0, 0, 0, 0], 1)
+    const { ed, json } = setupNested(doc(q(ul(li(p('a'))), p('z'))), start)
+    expect(ed.isActive('blockquote')).toBe(true)
+    expect(ed.commands.toggleBlockquote()).toBe(true)
+    expect(json()).toEqual(stripIds(doc(ul(li(p('a'))), q(p('z')))))
+    expect(ed.state.selection).toEqual(caret([0, 0, 0, 0], 1))
+    ed.commands.undo()
+    expect(json()).toEqual(stripIds(doc(q(ul(li(p('a'))), p('z')))))
+    expect(ed.state.selection).toEqual(start)
+  })
+
+  it('a quote inside a list item: toggle lifts within the item, no new quote', () => {
+    const { ed, json } = setupNested(doc(ul(li(p('a'), q(p('b'))))), caret([0, 0, 1, 0, 0], 0))
+    expect(ed.commands.toggleBlockquote()).toBe(true)
+    expect(json()).toEqual(stripIds(doc(ul(li(p('a'), p('b'))))))
+  })
+
+  it('a quote in a quote: toggle takes the block out of the innermost one only', () => {
+    const { ed, json } = setupNested(doc(q(p('a'), q(p('b')))), caret([0, 1, 0, 0], 0))
+    ed.commands.toggleBlockquote()
+    expect(json()).toEqual(stripIds(doc(q(p('a'), p('b')))))
+  })
+
+  it('two carets in the same list lift it once', () => {
+    const { ed, json } = setupNested(doc(q(ul(li(p('a')), li(p('b'))))), carets([[0, 0, 0, 0, 0], 0], [[0, 0, 1, 0, 0], 0]))
+    ed.commands.toggleBlockquote()
+    expect(json()).toEqual(stripIds(doc(ul(li(p('a')), li(p('b'))))))
+    expect(ed.state.selection!.ranges).toHaveLength(2)
+  })
+
+  it('can() is false, with no ops, when the lift is not valid (quote directly in an isolating cell)', () => {
+    const box = definePlugin({ name: 'box', node: { kind: 'block', content: 'cell' } })
+    const cell = definePlugin({ name: 'cell', node: { kind: 'block', content: 'blockquote', group: [], isolating: true } })
+    const { ed, json } = setupNested(doc(el('box', el('cell', q(p('a'))))), caret([0, 0, 0, 0, 0], 0), [box, cell])
+    const before = json()
+    expect(ed.can().toggleBlockquote()).toBe(false)
+    expect(ed.commands.toggleBlockquote()).toBe(false)
+    expect(json()).toEqual(before)
+  })
+})
+
+describe('more input rule and range cases', () => {
+  it('typing "> " at two carets wraps both paragraphs', () => {
+    const { ed, type, json } = setup(doc(p(''), p('')), carets([[0, 0], 0], [[1, 0], 0]))
+    type('> ')
+    expect(json()).toEqual(stripIds(doc(q(p('')), q(p('')))))
+    expect(ed.state.selection!.ranges).toHaveLength(2)
+  })
+
+  it('a range spanning a quote and a plain block wraps both in one quote (no lift)', () => {
+    const { ed, json } = setup(doc(q(p('a')), p('b')), sel([0, 0, 0], 0, [1, 0], 1))
+    expect(ed.commands.toggleBlockquote()).toBe(true)
+    expect(json()).toEqual(stripIds(doc(q(q(p('a')), p('b')))))
+  })
+
+  it('"> " in a block other than the default one stays as typed', () => {
+    const heading = definePlugin({ name: 'heading', node: { kind: 'block', content: 'inline' } })
+    const ed = createTestEditor({ plugins: [paragraph, heading, blockquote], doc: doc(el('heading', txt(''))), selection: caret([0, 0], 0) })
+    for (const ch of '> ') ed.handleIntent({ inputType: 'insertText', data: ch, range: null })
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(el('heading', txt('> ')))))
   })
 })
