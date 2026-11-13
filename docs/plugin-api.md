@@ -313,7 +313,13 @@ Called after transactions are applied. Return a follow-up tr, created from `newS
 Avoid loops: return `null` when there is nothing to do.
 
 ### `normalize([node, path], tr, ctx) => void`
-Called for each node during normalization, which runs after every change and on load. Edit `tr` to repair your node type's invariants, for example "a figure always has a caption". The editor repeats normalization until nothing changes, so each fix must converge. The core already enforces its own rules, such as merging adjacent texts and stripping marks in text-only blocks; do not duplicate them.
+Called for node entries during normalization, which runs after every change and on load. Edit `tr` to repair your node type's invariants, for example "a figure always has a caption". The editor repeats normalization until nothing changes, so each fix must converge. The core already enforces its own rules, such as merging adjacent texts and stripping marks in text-only blocks; do not duplicate them.
+
+Which entries it is called for, in document order:
+- On load (the constructor, `setContent`): every node, texts included. The descendants of opaque nodes (atoms, unknown types) are skipped.
+- After an edit: only the elements whose content the transaction changed (an insert, remove, move, split or merge under them, or a text edit in them), all their ancestors, and the inline content (texts, inline nodes) of those elements. Inserted subtrees count as changed. A block whose own content did not change is not visited again, even if it moved, so a hook costs what an edit touches, not the doc's size. The ops your hook adds count as edits for the next pass.
+
+An invariant that depends on a node's surroundings (its siblings, not its own content) belongs on the parent, whose content changes whenever its children do.
 
 ---
 

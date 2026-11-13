@@ -22,13 +22,14 @@ type Check = (node: ElementNode | null) => boolean
 
 /**
  * Normalizes `tr.doc` in place by appending operations to `tr`: core rules first, then every
- * plugin's `normalize` hook on every node entry. Passes repeat until one adds no operations.
+ * plugin's `normalize` hook (`runPluginHooks`). Passes repeat until one adds no operations.
  *
  * The content rule (children matching the schema), rule 8 (allowed marks and inline elements) and
  * rule 11 (`\n` in rich inline content) run on the elements the tr's ops touched, with their
  * ancestors (`recordTouched`), including those its own fixes touch, and on the doc when an op
  * changed its children (`touchedRoot`); on everything when the tr has no doc op yet (a direct call
- * on a doc to normalize, as on load). The other core rules run on the whole doc.
+ * on a doc to normalize, as on load). The other core rules run on the whole doc. Plugin hooks see
+ * the same touched elements, with their inline content (every entry when nothing was touched yet).
  */
 export function normalize(tr: Transaction, getContext: (plugin: AnyPlugin) => PluginContext<any, any>): void {
   const options: OptionsLookup = (plugin) => getContext(plugin).options
@@ -43,7 +44,7 @@ export function normalize(tr: Transaction, getContext: (plugin: AnyPlugin) => Pl
     for (let fixes = 0; fixOne(tr, options, check); fixes++) {
       if (fixes >= MAX_CORE_FIXES_PER_PASS) throw new Error('Normalization did not converge')
     }
-    runPluginHooks(tr, getContext)
+    runPluginHooks(tr, getContext, full, touched)
     if (tr.ops.length === before) return
   }
 }
@@ -66,32 +67,45 @@ export function repairBlocks(blocks: readonly Node[], registry: Registry): Node[
   return tr.doc.children as Node[]
 }
 
-function runPluginHooks(tr: Transaction, getContext: (plugin: AnyPlugin) => PluginContext<any, any>): void {
+/**
+ * Calls every plugin's `normalize` hook, in document order, on each node entry (`full`), or on the
+ * elements the tr touched (`touched`: those whose content an op changed, with their ancestors) and
+ * the inline content (texts, inline elements) of those; untouched blocks are not visited, so an
+ * edit costs what it touches, not the doc's size. Opaque elements (unknown types, atoms) are
+ * visited, their descendants not: like the core rules (rule 7), hooks leave what is inside them alone.
+ * Entry paths are snapshot first and each is mapped, when its turn comes, through the ops hooks
+ * added since (`transformPath`; an entry those ops removed is skipped).
+ */
+function runPluginHooks(
+  tr: Transaction,
+  getContext: (plugin: AnyPlugin) => PluginContext<any, any>,
+  full: boolean,
+  touched: ReadonlySet<string>,
+): void {
   const plugins = tr.registry.plugins.filter((p) => p.spec.normalize)
   if (plugins.length === 0) return
-  // Snapshot entry paths and map them through every op a hook adds, so they stay valid. Opaque
-  // elements (unknown types, atoms) are visited, their descendants not: like the core rules (rule 7),
-  // hooks leave what is inside them alone.
-  const paths: (Path | null)[] = []
-  const walk = (nodes: readonly Node[], parent: Path) =>
+  const { registry } = tr
+  const paths: Path[] = []
+  const walk = (nodes: readonly Node[], parent: Path, inlineOf: boolean) =>
     nodes.forEach((n, i) => {
+      const element = isElement(n)
+      const hit = full || (element && touched.has(n.id))
+      if (!hit && !(inlineOf && isInlineContent(n, registry))) return
       const path = [...parent, i]
       paths.push(path)
-      if (isElement(n) && !isOpaque(n, tr.registry)) walk(n.children ?? [], path)
+      if (element && !isOpaque(n, registry)) walk(n.children ?? [], path, hit)
     })
-  walk(tr.doc.children as Node[], [])
+  walk(tr.doc.children as Node[], [], false)
+  // Every path was taken at `base`: it is mapped through the ops added since when its turn comes.
+  const base = tr.ops.length
   for (let i = 0; i < paths.length; i++) {
+    let path: Path | null = paths[i]!
+    for (let o = base; path && o < tr.ops.length; o++) path = transformPath(path, tr.ops[o]!)
     for (const plugin of plugins) {
-      const path = paths[i]
       if (!path) break
       const start = tr.ops.length
       plugin.spec.normalize!([getNode(tr.doc, path) as Node, path], tr, getContext(plugin))
-      for (let o = start; o < tr.ops.length; o++) {
-        for (let j = i; j < paths.length; j++) {
-          const pj = paths[j]
-          if (pj) paths[j] = transformPath(pj, tr.ops[o]!)
-        }
-      }
+      for (let o = start; path && o < tr.ops.length; o++) path = transformPath(path, tr.ops[o]!)
     }
   }
 }
