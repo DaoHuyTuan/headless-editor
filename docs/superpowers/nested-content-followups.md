@@ -3,10 +3,37 @@
 Collected from the per-task and final reviews of the nested-content core (branch `feat/nested-content`,
 plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed before merge are not listed.
 
-## Before the container plugins (blockquote, list, toggle, table)
+## Container plugins
 
-- **Table e2e**: typing in a cell through real DOM input, and `contenteditable` on a `tbody` in real browsers
-  (Chromium, WebKit, Firefox manually).
+### Table
+
+- `deleteRow` / `deleteColumn` with two ranges whose row (or column) spans overlap may delete a row twice: the
+  per-range steps dedupe nothing for spans (untested).
+- The `penlineCaption` row data key (the `<caption>` marker) is internal and reserved: a row whose data sets it
+  has its blocks moved out before the table.
+- The normalize hook costs O(rows) per keystroke inside a table (the table is an ancestor of every edit in it, so
+  `extractCaptions` and `padRows` scan its rows each time).
+- `colspan` / `rowspan` are not preserved: spanned cells parse as single cells and ragged rows are padded.
+- In a list's first item inside a cell, Tab is consumed by the list (nothing to sink) and does not move to the next
+  cell; the list wins Tab by priority (items 130, table 120).
+- Firefox is not in the e2e suite (table DOM input checked in Chromium and WebKit only).
+
+### Toggle
+
+- `refreshSelection` has no "force" option, so `ToggleBodyView` keeps a manual WebKit re-select after opening.
+- A multi-range paste into a summary is not handled specially.
+- A stray `<summary>` (outside a `<details>`, or a second one) becomes a nested toggle.
+
+### List
+
+- The flat `aria-level` markup some apps write for nested lists is not rebuilt into nesting.
+- The task checkbox's `aria-labelledby` needs an id on the core content element (not provided yet).
+- HTML pasted into a list of another type nests as a list in the item instead of joining or converting.
+- Mixed list + quote pasted into a list item splits the caret's list around the quote.
+
+### Blockquote
+
+- None beyond the general items here.
 
 ## Schema and automaton
 
@@ -40,6 +67,9 @@ plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed be
   instead of a greedy wrap of the whole run (fine, a few more ops).
 - `drop()` of a container (not a textblock) keeps its text but not its marks (`nodeText`); unreachable so far,
   since a container is unwrapped first.
+- `appendToPrevious`'s textblock clause tests `(inlineWrapping(state)?.length ?? 0) !== 1`: an empty chain
+  (inline content accepted in place, no wrapper) would still pull the textblock into the previous container.
+  Unreachable today (the fuzz never hit it); tighten to `=== null || length > 1`.
 - A pasted container is repaired only when a child misfits (`shapeFits`); a head or tail cut off by an open
   slice edge is left to the fitter, as before.
 - Misplaced JSDoc of the rule-10 helper (pre-existing).
@@ -65,7 +95,6 @@ plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed be
 
 ## Paste and clipboard
 
-- Mixed list + quote pasted into a list item splits the caret's list around the quote.
 - A lone one-item list whose item ends in a nested list, pasted into a list item, leaves the trailing text as a
   paragraph after the nested list.
 - When the two ends would merge at different depths, the fitter falls back to start-only (untested).

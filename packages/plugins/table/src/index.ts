@@ -415,7 +415,10 @@ function findPath(doc: ReadDoc, id: string): Path | null {
   return walk(doc.children, [])
 }
 
-/** The data key marking the row parsed from a `<caption>`; the table's normalize hook takes that row out. */
+/**
+ * The data key marking the row parsed from a `<caption>`; the table's normalize hook takes that row out.
+ * Reserved and internal: a row's data should never set it (such a row's blocks move out before the table).
+ */
 const CAPTION = 'penlineCaption'
 
 /**
