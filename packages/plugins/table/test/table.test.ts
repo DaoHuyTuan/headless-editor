@@ -124,6 +124,72 @@ describe('width (normalize hook)', () => {
   })
 })
 
+describe('width after edits (the hook runs on the tables an edit touched)', () => {
+  const pasteHTML = (ed: Ed, html: string) => {
+    const dataTransfer = { getData: (type: string) => (type === 'text/html' ? html : '') } as unknown as DataTransfer
+    return ed.handleIntent({ inputType: 'insertFromPaste', data: null, range: mainRange(ed.state.selection!), dataTransfer })
+  }
+
+  it('a wider row inserted into a table pads the other rows; undo and redo keep it consistent', () => {
+    const ed = setup(doc(grid(), p('x')), caret([1, 0], 0))
+    const before = shape(ed)
+    const t = ed.createTransaction()
+    t.insertNode([0, 2], tr(td('e'), td('f'), td('g')))
+    ed.dispatch(t)
+    const padded = doc(tbl(tr(td('a'), td('b'), td('')), tr(td('c'), td('d'), td('')), tr(td('e'), td('f'), td('g'))), p('x'))
+    expectDoc(ed, padded)
+    expect(ed.commands.undo()).toBe(true)
+    expect(shape(ed)).toEqual(before)
+    expect(ed.commands.redo()).toBe(true)
+    expectDoc(ed, padded)
+  })
+
+  it('a short row moved from one table into a wider one is padded there', () => {
+    const ed = setup(doc(tbl(tr(td('a'), td('b'))), tbl(tr(td('c')), tr(td('d')))), caret([0, 0, 0, 0, 0], 0))
+    const t = ed.createTransaction()
+    t.apply({ type: 'move_node', path: [1, 1], newPath: [0, 1] })
+    ed.dispatch(t)
+    expectDoc(ed, doc(tbl(tr(td('a'), td('b')), tr(td('d'), td(''))), tbl(tr(td('c')))))
+  })
+
+  it('removing a row leaves the other rows as they are (never shrinks a row)', () => {
+    const ed = setup(doc(tbl(tr(td('a'), td('b')), tr(td('c'), td('d')), tr(td('e'), td('f')))), caret([0, 0, 0, 0, 0], 0))
+    const t = ed.createTransaction()
+    t.removeNode([0, 1])
+    ed.dispatch(t)
+    expectDoc(ed, doc(tbl(tr(td('a'), td('b')), tr(td('e'), td('f')))))
+  })
+
+  it('a cell removed in a table nested in a cell pads that nested table', () => {
+    const inner = () => tbl(tr(td('i'), td('j')), tr(td('k'), td('l')))
+    const ed = setup(doc(tbl(tr(td(inner()), td('o')))), caret([0, 0, 1, 0, 0], 0))
+    const t = ed.createTransaction()
+    t.removeNode([0, 0, 0, 0, 1, 1])
+    ed.dispatch(t)
+    expectDoc(ed, doc(tbl(tr(td(tbl(tr(td('i'), td('j')), tr(td('k'), td('')))), td('o')))))
+  })
+
+  it('a ragged table pasted as HTML is padded; one undo removes it', () => {
+    const ed = setup(doc(p('x')), caret([0, 0], 1))
+    expectUndoable(ed, () => pasteHTML(ed, '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>'))
+    pasteHTML(ed, '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table>')
+    const out = ed.state.doc.children.find((b) => b.type === 'table')!
+    expect(stripIds(out)).toEqual(stripIds(tbl(tr(td('a'), td('b')), tr(td('c'), td('')))))
+  })
+
+  it('undo of a cell removal restores the row; redo pads it again', () => {
+    const ed = setup(doc(grid()), caret([0, 0, 0, 0, 0], 0))
+    const t = ed.createTransaction()
+    t.removeNode([0, 1, 1])
+    ed.dispatch(t)
+    expectDoc(ed, doc(tbl(tr(td('a'), td('b')), tr(td('c'), td('')))))
+    expect(ed.commands.undo()).toBe(true)
+    expectDoc(ed, doc(grid()))
+    expect(ed.commands.redo()).toBe(true)
+    expectDoc(ed, doc(tbl(tr(td('a'), td('b')), tr(td('c'), td('')))))
+  })
+})
+
 describe('HTML', () => {
   it('renders table > tbody > tr > td/th > p', () => {
     const ed = setup(doc(tbl(tr(th('A'), td('b')))))
