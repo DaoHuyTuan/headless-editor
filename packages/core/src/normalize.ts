@@ -350,8 +350,10 @@ function insertFilled(tr: Transaction, parent: Path, i: number, types: string[])
  * Moves the `count` children from `i` of the element (or doc) at `path` to the end of child
  * `i - 1` when that is a known non-atom container whose content, after its last child, takes them:
  * a block that fits there or fits once wrapped (`findWrapping`; the container's own content rule
- * wraps it next), an inline run that can be wrapped there (`inlineWrapping`). Returns whether it
- * moved them. Moved nodes only go deeper and fit where they land, so no other fix moves them back.
+ * wraps it next), an inline run, or a textblock, whose inline content can be wrapped there
+ * (`inlineWrapping`; a textblock that does not fit is unwrapped there and its content rewrapped,
+ * marks kept). Returns whether it moved them. Moved nodes only go deeper and fit (or are unwrapped
+ * into what fits) where they land, so no other fix moves them back.
  */
 function appendToPrevious(tr: Transaction, children: Node[], path: Path, i: number, count: number): boolean {
   const { registry } = tr
@@ -364,7 +366,9 @@ function appendToPrevious(tr: Transaction, children: Node[], path: Path, i: numb
   const c = children[i]!
   const takes = isInlineContent(c, registry)
     ? !!inlineWrapping(end, registry)
-    : !!matchChild(end, c, registry) || !!end.findWrapping((c as ElementNode).type)
+    : !!matchChild(end, c, registry) ||
+      !!end.findWrapping((c as ElementNode).type) ||
+      (registry.isTextblock((c as ElementNode).type) && !!inlineWrapping(end, registry))
   if (!takes) return false
   for (let k = 0; k < count; k++) {
     tr.apply({ type: 'move_node', path: [...path, i], newPath: [...path, i - 1, kids.length + k] })
@@ -376,26 +380,36 @@ function appendToPrevious(tr: Transaction, children: Node[], path: Path, i: numb
  * Removes child `i` of `parent` (at `path`), which fits nowhere. Its text, when it has some, is
  * kept in a default block (spec §2: dropping is a last resort, texts are lifted out first): in its
  * place if one fits there, else right after the nearest ancestor whose parent takes one there
- * (`liftedBlockPath`). Only a drop that loses something (an element with no text, or a text with
- * nowhere to go) is logged in dev.
+ * (`liftedBlockPath`; as a last resort this crosses isolating boundaries, a table cell included,
+ * rather than lose the text). A text or a textblock moves its inline content there, marks kept;
+ * another node gives its plain text (`nodeText`). Only a drop that loses something (an element
+ * with no text, or a text with nowhere to go) is logged in dev.
  */
 function drop(tr: Transaction, state: ContentMatch, parent: ElementNode | null, path: Path, i: number, options: OptionsLookup): void {
   const { registry } = tr
   const node = getNode(tr.doc, [...path, i]) as Node
   const text = nodeText(node, registry, options)
-  const block = (): ElementNode => ({ id: createId(), type: registry.defaultBlock, data: {}, children: [{ text, marks: [] }] })
-  if (text && state.matchType(registry.defaultBlock)) {
-    tr.insertNode([...path, i], block())
-    tr.removeNode([...path, i + 1])
+  const at = text && state.matchType(registry.defaultBlock) ? [...path, i] : text ? liftedBlockPath(tr, path) : null
+  if (!at) {
+    if (tr.dev) {
+      const what = isText(node) ? 'text' : `"${node.type}" node`
+      console.warn(`@penline/core: normalization dropped a ${what} that fits nowhere in "${parent ? parent.type : 'doc'}"`)
+    }
+    tr.removeNode([...path, i])
     return
   }
-  const lift = text ? liftedBlockPath(tr, path) : null
-  if (lift) tr.insertNode(lift, block())
-  else if (tr.dev) {
-    const what = isText(node) ? 'text' : `"${node.type}" node`
-    console.warn(`@penline/core: normalization dropped a ${what} that fits nowhere in "${parent ? parent.type : 'doc'}"`)
+  // A text or a textblock moves its inline content into the block (marks and selection points
+  // follow; rule 8 then strips what the default block does not allow); anything else gives its text.
+  const moves = isText(node) || registry.isTextblock(node.type)
+  tr.insertNode(at, { id: createId(), type: registry.defaultBlock, data: {}, children: moves ? [] : [{ text, marks: [] }] })
+  // The block went at the node's own index (it shifts one on) or after an ancestor (no shift).
+  const from = at.length === path.length + 1 ? [...path, i + 1] : [...path, i]
+  if (isText(node)) tr.apply({ type: 'move_node', path: from, newPath: [...at, 0] })
+  else if (moves) {
+    const count = (node.children ?? []).length
+    for (let k = 0; k < count; k++) tr.apply({ type: 'move_node', path: [...from, 0], newPath: [...at, k] })
   }
-  tr.removeNode([...path, i])
+  if (!isText(node)) tr.removeNode(from)
 }
 
 /**

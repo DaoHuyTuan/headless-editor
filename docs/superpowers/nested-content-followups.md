@@ -38,7 +38,8 @@ plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed be
 - No test for `drop()` with `\n` text and rule 11.
 - Step 3 wraps one misfit at a time; the following misfits join the wrapper through step 3b (one move each)
   instead of a greedy wrap of the whole run (fine, a few more ops).
-- `drop()` keeps a lifted text's characters but not its marks (`nodeText`).
+- `drop()` of a container (not a textblock) keeps its text but not its marks (`nodeText`); unreachable so far,
+  since a container is unwrapped first.
 - A pasted container is repaired only when a child misfits (`shapeFits`); a head or tail cut off by an open
   slice edge is left to the fitter, as before.
 - Misplaced JSDoc of the rule-10 helper (pre-existing).

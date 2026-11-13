@@ -154,8 +154,9 @@ rules. Changes:
      content can be wrapped again; elsewhere it goes to step 6.
   5. An atom block inside a textblock: hoist it out, as rule 9 does today.
   6. Otherwise drop it. Before dropping, its texts are lifted out as a default block: in its place
-     when the parent allows one, else right after the nearest ancestor whose parent takes one. Only
-     a drop that loses something is logged in dev.
+     when the parent allows one, else right after the nearest ancestor whose parent takes one (as a
+     last resort, across isolating boundaries too). A textblock keeps its inline content and marks.
+     Only a drop that loses something is logged in dev.
   
   At the end, if the content is valid but not complete (`validEnd` is false), append `fillBefore(…,
   toEnd)`. An empty container is therefore filled (rule 5 for containers) and never gets a text leaf.

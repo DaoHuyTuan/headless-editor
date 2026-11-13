@@ -125,6 +125,21 @@ describe('the content rule loses no text', () => {
       stripIds(doc(el('quote', el('solo', el('head', txt('a'))), p('b')))),
     )
   })
+
+  it('a lifted textblock keeps its inline content and marks', () => {
+    watch()
+    expect(normalized(doc(el('solo', el('head', txt('a')), el('head', txt('b'), txt('c', 'bold')))))).toEqual(
+      stripIds(doc(el('solo', el('head', txt('a'))), p(txt('b'), txt('c', 'bold')))),
+    )
+  })
+
+  it('a textblock after a toggle body that takes inline content joins the body, marks kept', () => {
+    watch()
+    // Without `card` and `solo`, nothing in the body can wrap a head: it joins as inline content, rewrapped there.
+    const d = doc(el('toggle', el('toggleSummary', txt('s')), el('toggleBody', p('a')), el('head', txt('t', 'bold'))))
+    const e = createTestEditor({ plugins: plugins.filter((pl) => pl.name !== 'card' && pl.name !== 'solo'), doc: d })
+    expect(stripIds(e.getJSON())).toEqual(stripIds(doc(T('s', p('a'), p(txt('t', 'bold'))))))
+  })
 })
 
 describe('HTML into a toggle loses no text', () => {
