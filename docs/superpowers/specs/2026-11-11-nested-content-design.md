@@ -147,12 +147,15 @@ rules. Changes:
      paragraph; a row gets a cell holding a paragraph).
   3. A node that fits inside wrappers: wrap it with `findWrapping` (a paragraph inside a
      `bulletList` becomes a `listItem`).
+  3b. A node (or an inline run) that the previous sibling, a container, takes at its end, as it is
+     or wrapped there: move it into that sibling (a paragraph after a toggle's body joins the body).
   4. A non-atom block that does not fit and cannot be wrapped: unwrap it (lift its children into the
-     parent at its position), as rule 9 does today.
+     parent at its position), as rule 9 does today. A textblock is unwrapped only where its inline
+     content can be wrapped again; elsewhere it goes to step 6.
   5. An atom block inside a textblock: hoist it out, as rule 9 does today.
-  6. Otherwise drop it. Before dropping, its texts are lifted out as a default block when the parent
-     allows one. This case should be unreachable for documents made of known plugins; it is logged
-     in dev.
+  6. Otherwise drop it. Before dropping, its texts are lifted out as a default block: in its place
+     when the parent allows one, else right after the nearest ancestor whose parent takes one. Only
+     a drop that loses something is logged in dev.
   
   At the end, if the content is valid but not complete (`validEnd` is false), append `fillBefore(…,
   toEnd)`. An empty container is therefore filled (rule 5 for containers) and never gets a text leaf.
