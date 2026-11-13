@@ -362,7 +362,7 @@ function appendToPrevious(tr: Transaction, children: Node[], path: Path, i: numb
  * Removes child `i` of `parent` (at `path`), which fits nowhere. Its text, when it has some, is
  * kept in a default block (spec §2: dropping is a last resort, texts are lifted out first): in its
  * place if one fits there, else right after the nearest ancestor whose parent takes one there
- * (`liftTarget`). Only a drop that loses something (an element with no text, or a text with
+ * (`liftedBlockPath`). Only a drop that loses something (an element with no text, or a text with
  * nowhere to go) is logged in dev.
  */
 function drop(tr: Transaction, state: ContentMatch, parent: ElementNode | null, path: Path, i: number, options: OptionsLookup): void {
@@ -375,7 +375,7 @@ function drop(tr: Transaction, state: ContentMatch, parent: ElementNode | null, 
     tr.removeNode([...path, i + 1])
     return
   }
-  const lift = text ? liftTarget(tr, path) : null
+  const lift = text ? liftedBlockPath(tr, path) : null
   if (lift) tr.insertNode(lift, block())
   else if (tr.dev) {
     const what = isText(node) ? 'text' : `"${node.type}" node`
@@ -389,7 +389,7 @@ function drop(tr: Transaction, state: ContentMatch, parent: ElementNode | null, 
  * included) whose parent takes one there: that parent's content stays valid, or, when it is not
  * valid yet (other fixes pending), the block fits after the children before it. Null when none does.
  */
-function liftTarget(tr: Transaction, path: Path): Path | null {
+function liftedBlockPath(tr: Transaction, path: Path): Path | null {
   const { registry } = tr
   const block: Node = { id: '', type: registry.defaultBlock, data: {}, children: [] }
   for (let depth = path.length; depth > 0; depth--) {
