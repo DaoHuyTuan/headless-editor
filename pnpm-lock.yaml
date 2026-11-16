@@ -220,6 +220,9 @@ importers:
       '@penline/react':
         specifier: workspace:*
         version: link:../../packages/react
+      '@penline/slash-menu':
+        specifier: workspace:*
+        version: link:../../packages/plugins/slash-menu
       '@penline/table':
         specifier: workspace:*
         version: link:../../packages/plugins/table
@@ -445,6 +448,54 @@ importers:
       '@penline/core':
         specifier: workspace:*
         version: link:../../core
+
+  packages/plugins/slash-menu:
+    devDependencies:
+      '@penline/blockquote':
+        specifier: workspace:*
+        version: link:../blockquote
+      '@penline/code-block':
+        specifier: workspace:*
+        version: link:../code-block
+      '@penline/core':
+        specifier: workspace:*
+        version: link:../../core
+      '@penline/image':
+        specifier: workspace:*
+        version: link:../image
+      '@penline/list':
+        specifier: workspace:*
+        version: link:../list
+      '@penline/mention':
+        specifier: workspace:*
+        version: link:../mention
+      '@penline/paragraph':
+        specifier: workspace:*
+        version: link:../paragraph
+      '@penline/react':
+        specifier: workspace:*
+        version: link:../../react
+      '@penline/table':
+        specifier: workspace:*
+        version: link:../table
+      '@penline/toggle':
+        specifier: workspace:*
+        version: link:../toggle
+      '@testing-library/react':
+        specifier: ^16.3.0
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/react':
+        specifier: ^19.1.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: ^19.1.0
+        version: 19.3.0(@types/react@19.3.0)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
 
   packages/plugins/table:
     devDependencies:

@@ -191,6 +191,7 @@ In JSON, an element whose `type` no plugin knows is kept as an opaque, non-edita
 | `@penline/table` | tables: rows, cells, header cells, row/column commands, Tab between cells | – |
 | `@penline/toggle` | collapsible block (summary and body, `<details>`), `>> ` input rule | `@penline/toggle/react` |
 | `@penline/list` | bullet, ordered and task lists: nesting with Tab / Shift-Tab, Enter and Backspace in items, `- ` / `1. ` / `[ ] ` input rules | `@penline/list/react` (task item) |
+| `@penline/slash-menu` | `/` command menu: filtering, groups, keyboard, `defaultSlashItems` for the editor's commands | `@penline/slash-menu/react` |
 
 Undo and redo (`Mod-z`, `Mod-Shift-z`) are built in. Pass `history: false` to turn them off.
 
