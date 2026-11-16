@@ -34,6 +34,6 @@ describe('story router', () => {
   })
 
   it('lists the groups in sidebar order', () => {
-    expect(storyGroups.map((g) => g.name)).toEqual(['Basics', 'Bold', 'Marks', 'Font size', 'Image', 'Mention', 'Code block', 'Blockquote', 'Table', 'Toggle', 'List', 'Divider and button', 'Tag'])
+    expect(storyGroups.map((g) => g.name)).toEqual(['Basics', 'Bold', 'Marks', 'Font size', 'Image', 'Mention', 'Tag', 'Code block', 'Blockquote', 'Table', 'Toggle', 'List', 'Divider and button'])
   })
 })
