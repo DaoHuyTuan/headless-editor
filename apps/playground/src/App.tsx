@@ -3,6 +3,7 @@ import { CodeBlockView } from '@penline/code-block/react'
 import { taskItemView } from '@penline/list/react'
 import { MentionSuggestion, MentionView, type MentionViewProps } from '@penline/mention/react'
 import { EditorContent, useEditor } from '@penline/react'
+import { SlashMenu } from '@penline/slash-menu/react'
 import { toggleNodeViews } from '@penline/toggle/react'
 import { CodePanel } from './CodePanel'
 import { plugins } from './editor'
@@ -31,7 +32,13 @@ const suggestionClassNames = {
   list: 'm-0 list-none py-1 pl-0',
   item: 'cursor-pointer px-2.5 py-0.5 data-[selected]:bg-blue-600 data-[selected]:text-white',
 }
-const mentionClassNames = { root: 'rounded-sm bg-blue-100 px-0.5 text-blue-800' }
+const slashMenuClassNames = {
+  popup: 'z-10 mt-0.5 max-h-72 min-w-56 overflow-y-auto rounded border border-neutral-300 bg-white py-1 shadow-md',
+  groupLabel: 'px-2.5 pb-0.5 pt-1.5 text-xs font-semibold uppercase text-neutral-500',
+  item: 'flex cursor-pointer items-baseline gap-2 px-2.5 py-0.5 data-[selected]:bg-blue-600 data-[selected]:text-white',
+  empty: 'px-2.5 py-0.5 text-neutral-500',
+}
+const mentionClassNames ={ root: 'rounded-sm bg-blue-100 px-0.5 text-blue-800' }
 
 /** Module-level for a stable identity (see `nodeViews`). */
 function PlaygroundMentionView(props: MentionViewProps) {
@@ -80,6 +87,7 @@ export function App() {
           <EditorContent editor={editor} className="editor min-h-50 whitespace-pre-wrap rounded border border-neutral-300 bg-white p-3 outline-none focus:border-blue-500" data-testid="editor" spellCheck={false} />
         </ImageViewKindContext.Provider>
         <MentionSuggestion editor={editor} classNames={suggestionClassNames} />
+        <SlashMenu editor={editor} classNames={slashMenuClassNames} />
         <details data-testid="doc-panel" className="mt-4" onToggle={(e) => setDocOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer font-semibold">Document</summary>
           {/* Serializes on every transaction, so it only renders while open. */}

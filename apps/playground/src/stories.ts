@@ -15,6 +15,7 @@ export type StoryId =
   | 'table'
   | 'toggle'
   | 'lists'
+  | 'slashMenu'
 
 export interface Story {
   id: StoryId
@@ -261,6 +262,14 @@ export const stories: readonly Story[] = [
       '<ol><li><p>First</p></li><li><p>Second</p></li></ol>' +
       '<ul data-type="taskList"><li data-type="taskItem" data-checked><p>Done</p></li><li data-type="taskItem"><p>To do</p></li></ul>' +
       '<p>After the lists.</p>',
+  },
+  {
+    id: 'slashMenu',
+    group: 'Slash menu',
+    slug: 'basic',
+    title: 'Slash menu',
+    description: 'Type / at the start of a line or after a space; filter, then Enter or Tab to run a command, Escape to close.',
+    content: '<p>Type / below to insert a block.</p><p></p>',
   },
 ]
 

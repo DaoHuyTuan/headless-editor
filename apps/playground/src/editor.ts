@@ -7,9 +7,12 @@ import { fontSize } from '@penline/font-size'
 import { image } from '@penline/image'
 import { mention } from '@penline/mention'
 import { paragraph } from '@penline/paragraph'
+import { defaultSlashItems, slashMenu } from '@penline/slash-menu'
 import { tablePlugins } from '@penline/table'
 import { togglePlugins } from '@penline/toggle'
 
-export const plugins = [paragraph, bold, fontSize, image, mention, codeBlock, blockquote, ...tablePlugins, ...togglePlugins, ...lists] as const
+const slash = slashMenu.configure({ items: ({ editor }) => defaultSlashItems(editor) })
+
+export const plugins = [paragraph, bold, fontSize, image, mention, codeBlock, blockquote, ...tablePlugins, ...togglePlugins, ...lists, slash] as const
 
 export type PlaygroundEditor = Editor<typeof plugins>
