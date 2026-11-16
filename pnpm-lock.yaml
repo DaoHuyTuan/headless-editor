@@ -282,6 +282,37 @@ importers:
         specifier: workspace:*
         version: link:../paragraph
 
+  packages/plugins/button:
+    dependencies:
+      zod:
+        specifier: ^4.0.0
+        version: 4.6.7
+    devDependencies:
+      '@penline/core':
+        specifier: workspace:*
+        version: link:../../core
+      '@penline/paragraph':
+        specifier: workspace:*
+        version: link:../paragraph
+      '@penline/react':
+        specifier: workspace:*
+        version: link:../../react
+      '@testing-library/react':
+        specifier: ^16.3.0
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/react':
+        specifier: ^19.1.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: ^19.1.0
+        version: 19.3.0(@types/react@19.3.0)
+      react:
+        specifier: ^19.1.0
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.1.0
+        version: 19.3.1(react@19.3.1)
+
   packages/plugins/code-block:
     dependencies:
       highlight.js:
@@ -321,6 +352,15 @@ importers:
       react-dom:
         specifier: ^19.1.0
         version: 19.3.1(react@19.3.1)
+
+  packages/plugins/divider:
+    devDependencies:
+      '@penline/core':
+        specifier: workspace:*
+        version: link:../../core
+      '@penline/paragraph':
+        specifier: workspace:*
+        version: link:../paragraph
 
   packages/plugins/font-size:
     dependencies:
