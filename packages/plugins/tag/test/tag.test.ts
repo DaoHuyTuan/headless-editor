@@ -6,7 +6,7 @@ import { createTestEditor, doc, el, sel, txt } from '@penline/core/testing'
 import { codeBlock } from '@penline/code-block'
 import { mention, type MentionState } from '@penline/mention'
 import { paragraph } from '@penline/paragraph'
-import { isSafeTagColor, tag, TAG_COLORS, type TagItem, type TagState } from '../src/index'
+import { isSafeTagColor, tag, TAG_COLOR_FUNC, TAG_COLORS, type TagItem, type TagState } from '../src/index'
 
 interface Request {
   query: string
@@ -201,13 +201,49 @@ describe('tag suggestion: keyboard', () => {
     expect(key('Enter').defaultPrevented).toBe(false)
   })
 
-  it('while results are pending, the keys are captured as no-ops', () => {
+  it('while results are pending, Enter goes to the editor; Tab and the arrows are captured as no-ops', () => {
     const { editor, type, key } = setup()
     type('#bu')
     const before = editor.getJSON()
-    expect(key('Enter').defaultPrevented).toBe(true)
+    expect(key('Enter').defaultPrevented).toBe(false)
     expect(key('Tab').defaultPrevented).toBe(true)
+    expect(key('ArrowDown').defaultPrevented).toBe(true)
     expect(editor.getJSON()).toEqual(before)
+  })
+
+  it('#42 then Enter (only the create entry): nothing is highlighted, Enter splits the block', async () => {
+    const { editor, root, state, type, key, last, onCreate } = setup()
+    type('#42')
+    last().resolve([])
+    await flush()
+    expect(state()).toMatchObject({ open: true, items: [], create: '42', index: -1 })
+    expect(key('Enter').defaultPrevented).toBe(false)
+    root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }))
+    expect(editor.getJSON().children).toHaveLength(2)
+    expect(inline(editor.getJSON())).toEqual(['#42'])
+    expect(onCreate).not.toHaveBeenCalled()
+    expect(state().open).toBe(false)
+  })
+
+  it('# alone then Enter goes to the editor even with items', async () => {
+    const { editor, root, state, type, key, last } = setup()
+    type('#')
+    last().resolve([bug, build])
+    await flush()
+    expect(state()).toMatchObject({ open: true, index: 0, create: null })
+    expect(key('Enter').defaultPrevented).toBe(false)
+    root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }))
+    expect(editor.getJSON().children).toHaveLength(2)
+    expect(tagNode(editor.getJSON())).toBeUndefined()
+  })
+
+  it('# alone then Tab accepts the highlighted item', async () => {
+    const { editor, type, key, last } = setup()
+    type('#')
+    last().resolve([bug, build])
+    await flush()
+    expect(key('Tab').defaultPrevented).toBe(true)
+    expect(tagNode(editor.getJSON())!.data).toMatchObject({ label: 'bug' })
   })
 
   it('once resolved with no entry (allowCreate false), the keys are released', async () => {
@@ -237,6 +273,23 @@ describe('tag suggestion: keyboard', () => {
     root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }))
     expect(inline(editor.getJSON())).toEqual(['', '[#bug]', ' '])
     expect(editor.getJSON().children).toHaveLength(1)
+  })
+
+  it('an insertParagraph intent with only the create entry (not highlighted) splits the block', async () => {
+    const { editor, root, type, last } = setup()
+    type('#42')
+    last().resolve([])
+    await flush()
+    root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }))
+    expect(editor.getJSON().children).toHaveLength(2)
+    expect(tagNode(editor.getJSON())).toBeUndefined()
+  })
+
+  it('an insertParagraph intent while pending splits the block', () => {
+    const { editor, root, type } = setup()
+    type('#bu')
+    root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertParagraph' }))
+    expect(editor.getJSON().children).toHaveLength(2)
   })
 })
 
@@ -276,12 +329,78 @@ describe('tag suggestion: creating a tag', () => {
     type('#urgent')
     last().resolve([])
     await flush()
-    expect(state()).toMatchObject({ items: [], create: 'urgent', index: 0 })
-    key('Enter')
+    // The only entry is not highlighted by default: ArrowDown highlights it, then Enter accepts.
+    expect(state()).toMatchObject({ items: [], create: 'urgent', index: -1 })
+    key('ArrowDown')
+    expect(state().index).toBe(0)
+    expect(key('Enter').defaultPrevented).toBe(true)
     expect(inline(editor.getJSON())).toEqual(['', '[#urgent]', ' '])
     expect(tagNode(editor.getJSON())!.data).toEqual({ label: 'urgent' })
     expect(onCreate).toHaveBeenCalledTimes(1)
     expect(onCreate).toHaveBeenCalledWith('urgent')
+  })
+
+  it('Tab accepts the create entry when it is the only one, even not highlighted', async () => {
+    const { editor, type, key, last, onCreate } = setup()
+    type('#urgent')
+    last().resolve([])
+    await flush()
+    expect(key('Tab').defaultPrevented).toBe(true)
+    expect(tagNode(editor.getJSON())!.data).toEqual({ label: 'urgent' })
+    expect(onCreate).toHaveBeenCalledWith('urgent')
+  })
+
+  it('ArrowUp from no highlight goes to the last entry', async () => {
+    const { state, type, key, last } = setup()
+    type('#urgent')
+    last().resolve([])
+    await flush()
+    key('ArrowUp')
+    expect(state().index).toBe(0)
+  })
+
+  it('the exact-match check compares trimmed, NFC-normalized, lowercased labels', async () => {
+    const { state, type, last } = setup()
+    // Query typed decomposed (NFD): "cafe" + combining acute; the item is precomposed and padded.
+    type('#café')
+    last().resolve([{ label: ' CAFÉ ' }])
+    await flush()
+    expect(state().create).toBeNull()
+  })
+
+  it('trailing punctuation is stripped from a created label', async () => {
+    const { editor, state, type, key, last, onCreate } = setup()
+    type('#urgent!).')
+    last().resolve([])
+    await flush()
+    expect(state().create).toBe('urgent')
+    key('Tab')
+    expect(tagNode(editor.getJSON())!.data).toEqual({ label: 'urgent' })
+    expect(onCreate).toHaveBeenCalledWith('urgent')
+  })
+
+  it('an item matching the query without its trailing punctuation means no create entry', async () => {
+    const { state, type, last } = setup()
+    type('#bug,')
+    last().resolve([bug])
+    await flush()
+    expect(state().create).toBeNull()
+  })
+
+  it('a query of punctuation only offers no create entry', async () => {
+    const { state, type, last } = setup()
+    type('#?!')
+    last().resolve([])
+    await flush()
+    expect(state().create).toBeNull()
+  })
+
+  it('createTag strips trailing punctuation and NFC-normalizes', () => {
+    const { editor, onCreate } = setup(doc(p(txt('hi'))))
+    expect(editor.commands.createTag(' café; ')).toBe(true)
+    expect(tagNode(editor.getJSON())!.data).toEqual({ label: 'café' })
+    expect(onCreate).toHaveBeenCalledWith('café')
+    expect(editor.commands.createTag('...')).toBe(false)
   })
 
   it('the create entry is reached with the arrows after the items', async () => {
@@ -479,11 +598,24 @@ describe('tag HTML and text', () => {
     expect(editor.getHTML()).toContain('<span class="chip" data-color="red" data-penline-tag="" data-id="t1">#bug</span>')
   })
 
-  it('renderText is the trigger plus the label', () => {
+  it('renderText is #label, whatever the trigger (one format for HTML, text and the view)', () => {
     const node: ElementNode = { id: 'x', type: 'tag', data: { label: 'bug' }, children: [] }
     const defaults = tag.spec.options!
     expect(tag.spec.renderText!(node, { options: defaults })).toBe('#bug')
-    expect(tag.spec.renderText!(node, { options: { ...defaults, trigger: '+' } })).toBe('+bug')
+    expect(tag.spec.renderText!(node, { options: { ...defaults, trigger: '+' } })).toBe('#bug')
+  })
+
+  it('with a custom trigger, HTML still renders and parses #label', () => {
+    const { editor } = setup(undefined, { trigger: '+' })
+    editor.setContent(html)
+    expect(tagNode(editor.getJSON())!.data).toMatchObject({ label: 'bug' })
+    expect(editor.getHTML()).toBe(html)
+  })
+
+  it('the parsed label is trimmed before the # is stripped', () => {
+    const { editor } = setup()
+    editor.setContent('<p><span data-penline-tag="">  #idea </span></p>')
+    expect(tagNode(editor.getJSON())!.data).toEqual({ label: 'idea' })
   })
 
   it('the text/plain clipboard flavor keeps a tag as #label', () => {
@@ -522,6 +654,29 @@ describe('tag colors', () => {
     '%s is rejected',
     (c) => expect(isSafeTagColor(c)).toBe(false),
   )
+  it.each(['rgb(1 2 3 4)', 'hsl(1,2%,3%,0.5)'])('%s (four components) is safe', (c) => expect(isSafeTagColor(c)).toBe(true))
+  it.each(['rgb(1)', 'rgb(1 2)', 'rgb(1 2 3 4 5)', 'rgb(12)', 'rgb(1.2.3)'])('%s (wrong arity) is rejected', (c) =>
+    expect(isSafeTagColor(c)).toBe(false),
+  )
+  it('a color longer than 64 characters is rejected', () => {
+    expect(isSafeTagColor(`rgb(${'1'.repeat(30)} ${'2'.repeat(30)} 3)`)).toBe(false)
+  })
+  it.each([
+    ['digits', `rgb(${'1'.repeat(10000)}x`],
+    ['digits and dots', `rgb(${'1.'.repeat(5000)}x`],
+    ['separators', `rgb(1${' ,'.repeat(5000)}x`],
+    ['hex', `#${'a'.repeat(10000)}`],
+  ])('an adversarial 10k-character string (%s) is rejected fast', (_name, c) => {
+    const start = performance.now()
+    expect(isSafeTagColor(c)).toBe(false)
+    expect(performance.now() - start).toBeLessThan(50)
+  })
+  it('the FUNC grammar alone (no length cap) is linear on an adversarial string', () => {
+    const start = performance.now()
+    expect(TAG_COLOR_FUNC.test(`rgb(${'1'.repeat(10000)}x`)).toBe(false)
+    expect(TAG_COLOR_FUNC.test(`rgb(1${' 1'.repeat(5000)}x`)).toBe(false)
+    expect(performance.now() - start).toBeLessThan(50)
+  })
   it('the palette is documented as TAG_COLORS', () => {
     expect(TAG_COLORS).toEqual(['gray', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink'])
   })

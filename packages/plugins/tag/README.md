@@ -29,10 +29,15 @@ const pluginOptions = {
   red, orange, yellow, green, blue, purple, pink) or a safe CSS color (hex, or `rgb()`/`hsl()` of plain numbers;
   see `isSafeTagColor`). An unsafe color is dropped, the tag kept.
 - Typing `#` (option `trigger`) at a line start or after whitespace opens the popup. ArrowUp / ArrowDown move,
-  Enter or Tab accept, Esc closes; a click on an item accepts it. The create entry inserts a label-only tag and
-  calls `onCreate(label)` once the tr is committed (never from `can()`, undo or redo).
+  Tab or a click accepts, Esc closes.
+- Enter accepts only a highlighted entry of a resolved, non-empty query. The first item is highlighted by
+  default; the create entry never is, so `#42⏎` or `issue #⏎` makes a new line unless the user moved to an entry.
+- The create entry offers `createLabel(query)` (trailing `.,;:!?)` stripped, NFC-normalized) unless a returned
+  item has the same label (trimmed, NFC, lowercased). So `items` should return the exact match when one exists.
+  Creating inserts a label-only tag and calls `onCreate(label)` once the tr is committed (never from `can()`, undo
+  or redo). `onCreate` must be idempotent.
 - HTML: `<span data-penline-tag data-id data-color>#label</span>`, parsed back from the same span. Plain text
-  (the `text/plain` clipboard flavor, a code block): `#label`.
+  (the `text/plain` clipboard flavor, a code block): `#label`. Always `#`, whatever the `trigger` (an input setting).
 - `#` at a line start is not a heading shortcut: no penline plugin has a `# ` input rule.
 - With `@penline/mention` (`@`) or a slash menu (`/`): the core does not arbitrate between suggestion plugins, but
   they never open together, since a trigger only counts at the start of the word before the caret.

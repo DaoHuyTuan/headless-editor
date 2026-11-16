@@ -49,17 +49,27 @@ export const TAG_COLORS = ['gray', 'red', 'orange', 'yellow', 'green', 'blue', '
 export type TagColor = (typeof TAG_COLORS)[number] | (string & {})
 
 const HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
-// Numbers (with an optional unit), commas and slashes only: no nested function, no url(), no `;`.
-const FUNC = /^(?:rgba?|hsla?)\((?:\s*(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:%|deg|turn|rad|grad)?|[,/])\s*)+\)$/i
+/** The longest color string accepted; checked before any regex runs. */
+const MAX_COLOR_LENGTH = 64
+
+/**
+ * The functional-color grammar: three or four numbers (optional sign, decimals, a unit), each one
+ * after a separator (a comma or slash with optional spaces, or spaces). Unambiguous, so linear on any
+ * input (no ReDoS): a number must end before the next separator. No nested function, `url()` or `;`.
+ * @internal Exported for tests.
+ */
+export const TAG_COLOR_FUNC =
+  /^(?:rgba?|hsla?)\(\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:%|deg|turn|rad|grad)?(?:(?:\s*[,/]\s*|\s+)[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:%|deg|turn|rad|grad)?){2,3}\s*\)$/i
 
 /**
  * Whether `color` is a tag color: a `TAG_COLORS` name, a hex color (`#rgb`, `#rgba`, `#rrggbb`,
- * `#rrggbbaa`) or an `rgb()` / `rgba()` / `hsl()` / `hsla()` of plain numbers. Anything else (other
- * names, `var()`, `calc()`, `url()`, a `;`) is rejected, so a color is safe to put in a style.
+ * `#rrggbbaa`) or an `rgb()` / `rgba()` / `hsl()` / `hsla()` of three or four plain numbers, at most 64
+ * characters. Anything else (other names, `var()`, `calc()`, `url()`, a `;`) is rejected, so a color
+ * is safe to put in a style. Runs in linear time on any input (pasted HTML reaches it).
  */
 export function isSafeTagColor(color: unknown): color is TagColor {
-  if (typeof color !== 'string') return false
-  return (TAG_COLORS as readonly string[]).includes(color) || HEX.test(color) || FUNC.test(color)
+  if (typeof color !== 'string' || color.length > MAX_COLOR_LENGTH) return false
+  return (TAG_COLORS as readonly string[]).includes(color) || HEX.test(color) || TAG_COLOR_FUNC.test(color)
 }
 
 /** A tag offered by the suggestion popup, or passed to `insertTag`. */
@@ -85,23 +95,28 @@ export interface TagOptions {
    * Returns the tags matching `query` (the text typed after the trigger, possibly empty). Called on
    * every query change; only the response to the latest query is shown. A rejection (or a throw)
    * closes the popup quietly. Without it, the popup offers only the create entry (and with
-   * `allowCreate` false, typing the trigger opens nothing).
+   * `allowCreate` false, typing the trigger opens nothing). It should include the exact match when one
+   * exists: the create entry is hidden only by a returned item with the same label (`createLabel` of
+   * the query, compared trimmed, NFC-normalized and lowercased).
    */
   items: ((query: string) => Promise<TagItem[]>) | undefined
   /**
-   * Whether the popup offers "Create #query" (as its last entry) once the current query resolved,
-   * when the query is not empty and no returned item has it as its label (case-insensitive).
-   * Default true.
+   * Whether the popup offers "Create #label" (as its last entry) once the current query resolved:
+   * `label` is `createLabel(query)` (trailing `.,;:!?)` stripped, NFC), offered when not empty and no
+   * returned item has it as its label. Default true.
    */
   allowCreate: boolean
   /**
    * Called with the label after a committed tr created a tag through the create entry or `createTag`
    * (never from `can()`, nor on undo / redo). A throw is reported with `console.error`; the tag stays.
+   * Must be idempotent: it can be called for a label that already exists (when `items` did not return
+   * it, or the user created the same label twice).
    */
   onCreate: ((label: string) => void) | undefined
   /**
    * The text that opens the suggestion popup. Default `'#'`. Meant to be one character (as mention's
-   * trigger; see `MentionOptions.trigger` for longer ones); must not contain whitespace.
+   * trigger; see `MentionOptions.trigger` for longer ones); must not contain whitespace. Input only:
+   * tags always render and parse as `#label` (HTML, plain text, the view).
    */
   trigger: string
   /** Extra attributes merged into the `<span>`; `data-penline-tag`, `data-id` and `data-color` win. */
@@ -125,7 +140,10 @@ export interface TagState {
    * when none is offered (see `TagOptions.allowCreate`). Null while the query's results are pending.
    */
   create: string | null
-  /** The highlighted entry: an index into `items`, or `items.length` for the create entry. */
+  /**
+   * The highlighted entry: an index into `items`, `items.length` for the create entry, or -1 for none
+   * (the create entry alone is not highlighted until the user moves to it; see the Enter policy).
+   */
   index: number
   /** Incremented on every query change; a response is applied only while it still matches. */
   requestId: number
@@ -261,12 +279,44 @@ function mapDismissed(dismissed: readonly Range[], tr: Transaction, trigger: str
   return next.length === dismissed.length && next.every((r, i) => rangeEquals(r, dismissed[i]!)) ? dismissed : next
 }
 
-/** The label the create entry offers for `query` and its results, or null. */
-function createFor(options: TagOptions, query: string, items: readonly TagItem[]): string | null {
-  if (options.allowCreate === false || !validLabel(query)) return null
-  const q = query.toLowerCase()
-  return items.some((i) => i.label.toLowerCase() === q) ? null : query
+const TRAILING_PUNCTUATION = '.,;:!?)'
+
+/**
+ * The label a created tag gets from `raw` (a query, or `createTag`'s argument): NFC-normalized,
+ * trimmed, trailing punctuation (`.,;:!?)`) stripped, so `#urgent!` creates `urgent`. Null when nothing
+ * is left.
+ */
+export function createLabel(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const s = raw.normalize('NFC').trim()
+  let end = s.length
+  // A loop, not a regex: linear on a long run of punctuation.
+  while (end > 0 && TRAILING_PUNCTUATION.includes(s[end - 1]!)) end--
+  const label = s.slice(0, end).trim()
+  return label.length > 0 ? label : null
 }
+
+/** The key of the exact-match check: trimmed, NFC-normalized, lowercased. */
+const labelKey = (label: string) => label.trim().normalize('NFC').toLowerCase()
+
+/**
+ * The label the create entry offers for `query` and its results, or null: none when an item's label
+ * matches it (`labelKey`), so `items` should return the exact match when one exists.
+ */
+function createFor(options: TagOptions, query: string, items: readonly TagItem[]): string | null {
+  if (options.allowCreate === false) return null
+  const label = createLabel(query)
+  if (label === null) return null
+  const key = labelKey(label)
+  return items.some((i) => labelKey(i.label) === key) ? null : label
+}
+
+/**
+ * Whether Enter accepts the highlighted entry: results in, a non-empty query, and an entry
+ * highlighted (the create entry alone is highlighted only once the user moves to it). Otherwise Enter
+ * goes to the editor, so `#42⏎` or `issue #⏎` makes a new line.
+ */
+const enterAccepts = (st: TagState) => !st.pending && st.query !== '' && st.index >= 0 && st.index < entryCount(st)
 
 function applyMeta(tr: Transaction, prev: TagState, options: TagOptions): TagState {
   const trigger = options.trigger
@@ -297,10 +347,18 @@ function applyMeta(tr: Transaction, prev: TagState, options: TagOptions): TagSta
     }
     case 'results':
       if (!state.open || meta.requestId !== state.requestId) return state
-      return { ...state, items: meta.items, create: createFor(options, state.query, meta.items), index: 0, pending: false }
+      // The first item is highlighted; the create entry never is by default (-1 when it is alone).
+      return {
+        ...state,
+        items: meta.items,
+        create: createFor(options, state.query, meta.items),
+        index: meta.items.length > 0 ? 0 : -1,
+        pending: false,
+      }
     case 'move': {
       const n = entryCount(state)
       if (!state.open || n === 0) return state
+      if (state.index < 0) return { ...state, index: meta.delta > 0 ? 0 : n - 1 }
       return { ...state, index: (((state.index + meta.delta) % n) + n) % n }
     }
     case 'close':
@@ -381,7 +439,10 @@ function insertData(ctx: Ctx, tr: Transaction, data: TagData | null, created?: s
   return tr.rejected === null
 }
 
-const createData = (label: unknown): TagData | null => (validLabel(label) ? { label: label.trim() } : null)
+function createData(raw: unknown): TagData | null {
+  const label = createLabel(raw)
+  return label === null ? null : { label }
+}
 
 function fetchFor(ctx: Ctx, rt: { destroyed: boolean }, query: string, requestId: number): void {
   const items = ctx.options.items
@@ -446,13 +507,14 @@ function closeQuietly(ctx: Ctx): void {
   dispatchMeta(ctx.editor, { type: 'close' })
 }
 
-/** Accepts the highlighted entry: an item, or the create entry. */
+/** Accepts the highlighted entry (an item, or the create entry), else the first entry. */
 function accept(ctx: Ctx, tr: Transaction): boolean {
   const st = ctx.getState()
   if (!st.open) return false
-  const item = st.items[st.index]
+  const index = st.index >= 0 ? st.index : 0
+  const item = st.items[index]
   if (item) return insertData(ctx, tr, tagData(item))
-  if (st.index === st.items.length && st.create !== null) {
+  if (index === st.items.length && st.create !== null) {
     const data = createData(st.create)
     return insertData(ctx, tr, data, data?.label)
   }
@@ -470,9 +532,15 @@ const dataSchema = z.object({
  * state, see `TagState`) fed by the async `items` option, with a "Create #query" entry (`allowCreate`).
  * It follows mention's popup behaviour: typing the trigger at a line start or after whitespace opens
  * it (not in a text-only block such as a code block); while it has entries or the current query's
- * results are pending, ArrowUp / ArrowDown / Enter / Tab go to the popup (no-ops while pending); once
- * resolved with no entry they are left to the editor. Esc, a space, the caret leaving the trigger, a
- * blur or an unmount close it.
+ * results are pending, ArrowUp / ArrowDown / Tab go to the popup (no-ops while pending); once resolved
+ * with no entry they are left to the editor. Esc, a space, the caret leaving the trigger, a blur or an
+ * unmount close it.
+ *
+ * Enter policy (so `#42⏎` or `issue #⏎` makes a new line): Enter accepts only when the query is not
+ * empty, its results are in, and an entry is highlighted. The first item is highlighted by default;
+ * the create entry never is, so when it is the only entry Enter goes to the editor until the user
+ * moves to it with ArrowUp / ArrowDown. Tab and a click accept (Tab takes the first entry when none is
+ * highlighted).
  *
  * `#` at the start of a line is plain text otherwise: no plugin defines a Markdown heading input rule
  * on `# `. A space right after the trigger closes the popup, so a future heading rule on `# ` would
@@ -551,12 +619,21 @@ export const tag = definePlugin({
       if (!st.open || e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)
         return false
       const hasEntries = entryCount(st) > 0
+      if (e.key === 'Enter') {
+        // Enter accepts only a highlighted entry of a resolved, non-empty query (`enterAccepts`);
+        // otherwise it is the editor's (a new line).
+        if (!enterAccepts(st)) return false
+        ctx.commands.acceptSuggestion()
+        e.preventDefault()
+        return true
+      }
       if (!hasEntries && !st.pending && e.key !== 'Escape') return false
       if (e.key === 'ArrowDown') {
         if (hasEntries) ctx.commands.moveSuggestion(1)
       } else if (e.key === 'ArrowUp') {
         if (hasEntries) ctx.commands.moveSuggestion(-1)
-      } else if (e.key === 'Enter' || e.key === 'Tab') {
+      } else if (e.key === 'Tab') {
+        // Tab accepts the highlighted entry, or the first one when none is (a no-op while pending).
         if (hasEntries) ctx.commands.acceptSuggestion()
       } else if (e.key === 'Escape') {
         ctx.commands.closeSuggestion()
@@ -565,16 +642,13 @@ export const tag = definePlugin({
       return true
     },
   },
-  // Keyboards that send no usable keydown: Enter while open accepts, or is swallowed while pending.
+  // Keyboards that send no usable keydown: the same Enter policy as the keydown (`enterAccepts`).
   onBeforeInput: (intent, ctx) => {
     if (intent.inputType !== 'insertParagraph') return false
     const st = ctx.getState()
-    if (!st.open) return false
-    if (entryCount(st) > 0) {
-      ctx.commands.acceptSuggestion()
-      return true
-    }
-    return st.pending
+    if (!st.open || !enterAccepts(st)) return false
+    ctx.commands.acceptSuggestion()
+    return true
   },
   onUpdate: (ctx, { tr }) => {
     const meta = tr.meta.tag as TagMeta | undefined
@@ -600,7 +674,8 @@ export const tag = definePlugin({
       tag: 'span',
       getData: (el) => {
         if (!el.hasAttribute('data-penline-tag')) return false
-        const data: Record<string, string> = { label: (el.textContent ?? '').replace(/^#/, '') }
+        // Trimmed first, so surrounding whitespace does not hide the `#` prefix.
+        const data: Record<string, string> = { label: (el.textContent ?? '').trim().replace(/^#/, '') }
         const id = el.getAttribute('data-id')
         const color = el.getAttribute('data-color')
         if (id) data.id = id
@@ -621,9 +696,9 @@ export const tag = definePlugin({
       `#${data.label}`,
     ]
   },
-  // Where content becomes plain text (text/plain clipboard flavor, a code block): `#label`.
-  renderText: (node, { options }) =>
-    `${typeof options.trigger === 'string' ? options.trigger : '#'}${typeof node.data.label === 'string' ? node.data.label : ''}`,
+  // Where content becomes plain text (text/plain clipboard flavor, a code block): `#label`. Always `#`,
+  // as in renderHTML, parseHTML and the view: `trigger` is an input setting only.
+  renderText: (node) => `#${typeof node.data.label === 'string' ? node.data.label : ''}`,
   decorations: (state: EditorState, ctx): Decoration[] => {
     const st = state.pluginStates.get(ctx.name) as TagState | undefined
     if (!st?.open || !st.range) return []

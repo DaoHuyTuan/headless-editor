@@ -144,6 +144,15 @@ describe('TagSuggestion', () => {
     expect(kids.filter((k) => 'type' in k).map((k) => (k as ElementNode).data.label)).toEqual(['bug', 'x', 'build'])
   })
 
+  it('the create entry alone is not highlighted, and the editor has no active descendant', async () => {
+    const t = setup()
+    t.type('#new')
+    await t.resolve([])
+    const option = t.popup()!.querySelector('[data-create]')!
+    expect(option.hasAttribute('data-selected')).toBe(false)
+    expect(t.root.hasAttribute('aria-activedescendant')).toBe(false)
+  })
+
   it('clicking the create entry creates the tag and calls onCreate', async () => {
     const t = setup()
     t.type('#new')

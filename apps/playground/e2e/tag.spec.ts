@@ -83,6 +83,10 @@ test('"Create #query" inserts a label-only tag and offers it afterwards', async 
   await page.keyboard.type(' #urgent')
   await expect(options(page)).toHaveText(['Create #urgent'])
   await expect(options(page).first()).toHaveAttribute('data-create', '')
+  // Alone, the create entry is not highlighted: ArrowDown highlights it, then Enter creates.
+  await expect(options(page).first()).not.toHaveAttribute('data-selected', '')
+  await page.keyboard.press('ArrowDown')
+  await expect(options(page).first()).toHaveAttribute('data-selected', '')
   await page.keyboard.press('Enter')
   await expect(popup(page)).toHaveCount(0)
   await expect.poll(() => inline(page)).toEqual([...STORY.slice(0, 4), ' today ', '[#urgent]', ' '])
@@ -95,6 +99,42 @@ test('"Create #query" inserts a label-only tag and offers it afterwards', async 
   await expect(options(page)).toHaveText(['#urgent', 'Create #urg'])
   await page.keyboard.press('Escape')
   await expect(popup(page)).toHaveCount(0)
+})
+
+test('#42 then Enter makes a new line, not a tag', async ({ page }) => {
+  await openTags(page)
+  await focusEnd(page)
+  await page.keyboard.type(' #42')
+  await expect(options(page)).toHaveText(['Create #42'])
+  await page.keyboard.press('Enter')
+  await expect(popup(page)).toHaveCount(0)
+  await expect.poll(async () => (await getDoc(page)).children.length).toBe(2)
+  expect(await inline(page)).toEqual([...STORY.slice(0, 4), ' today #42'])
+  expect(await page.evaluate(() => window.createdTags ?? [])).toEqual([])
+  await page.keyboard.type('next')
+  expect(await inline(page, 1)).toEqual(['next'])
+})
+
+test('# alone then Enter makes a new line even with the list open', async ({ page }) => {
+  await openTags(page)
+  await focusEnd(page)
+  await page.keyboard.type(' issue #')
+  await expect(options(page).first()).toHaveText('#bug')
+  await page.keyboard.press('Enter')
+  await expect(popup(page)).toHaveCount(0)
+  await expect.poll(async () => (await getDoc(page)).children.length).toBe(2)
+  expect(await inline(page)).toEqual([...STORY.slice(0, 4), ' today issue #'])
+})
+
+test('#bu, ArrowDown, Enter inserts the second item', async ({ page }) => {
+  await openTags(page)
+  await focusEnd(page)
+  await page.keyboard.type(' #bu')
+  await expect(options(page)).toHaveText(['#bug', '#build', 'Create #bu'])
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await expect(popup(page)).toHaveCount(0)
+  await expect.poll(() => inline(page)).toEqual([...STORY.slice(0, 4), ' today ', '[#build]', ' '])
 })
 
 test('Backspace right after a tag removes it whole; undo restores it', async ({ page }) => {

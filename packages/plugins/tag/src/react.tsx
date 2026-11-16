@@ -137,7 +137,8 @@ export function useTagSuggestion(editor: AnyEditor): TagSuggestionApi {
   const optionId = (i: number) => `${listId}-option-${i}`
   const entries: TagEntry[] = st.items.map((item) => ({ type: 'item', item }))
   if (st.create !== null) entries.push({ type: 'create', label: st.create })
-  const active = st.open && entryCount(st) > 0 ? optionId(st.index) : null
+  // -1: nothing highlighted (the create entry alone), so no active descendant.
+  const active = st.open && st.index >= 0 && st.index < entryCount(st) ? optionId(st.index) : null
   useEffect(() => {
     if (!st.open || typeof window === 'undefined') return
     window.addEventListener('scroll', reposition, true)
