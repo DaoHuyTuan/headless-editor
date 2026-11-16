@@ -134,6 +134,18 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
         data-testid="image-file"
         onChange={pickImages}
       />
+      <button type="button" className={BUTTON} data-testid="divider" onMouseDown={keepFocus} onClick={() => editor.commands.insertDivider()}>
+        Divider
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="button"
+        onMouseDown={keepFocus}
+        onClick={() => editor.commands.insertButton({ label: 'Button', href: 'https://example.com' })}
+      >
+        Button
+      </button>
       <button
         type="button"
         className={BUTTON}

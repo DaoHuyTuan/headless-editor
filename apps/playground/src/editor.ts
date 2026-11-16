@@ -1,7 +1,9 @@
 import type { Editor } from '@penline/core'
 import { blockquote } from '@penline/blockquote'
 import { bold } from '@penline/bold'
+import { button } from '@penline/button'
 import { codeBlock } from '@penline/code-block'
+import { divider } from '@penline/divider'
 import { lists } from '@penline/list'
 import { fontSize } from '@penline/font-size'
 import { image } from '@penline/image'
@@ -12,6 +14,6 @@ import { paragraph } from '@penline/paragraph'
 import { tablePlugins } from '@penline/table'
 import { togglePlugins } from '@penline/toggle'
 
-export const plugins = [paragraph, bold, italic, strike, fontSize, image, mention, codeBlock, blockquote, ...tablePlugins, ...togglePlugins, ...lists] as const
+export const plugins = [paragraph, bold, italic, strike, fontSize, image, mention, codeBlock, blockquote, ...tablePlugins, ...togglePlugins, ...lists, divider, button] as const
 
 export type PlaygroundEditor = Editor<typeof plugins>
