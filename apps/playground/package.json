@@ -20,6 +20,7 @@
     "@penline/font-size": "workspace:*",
     "@penline/image": "workspace:*",
     "@penline/italic": "workspace:*",
+    "@penline/link": "workspace:*",
     "@penline/list": "workspace:*",
     "@penline/mention": "workspace:*",
     "@penline/paragraph": "workspace:*",

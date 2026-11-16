@@ -186,6 +186,7 @@ In JSON, an element whose `type` no plugin knows is kept as an opaque, non-edita
 | `@penline/italic` | italic mark (`<em>`), `Mod-i`, `*text*` / `_text_` input rules | – |
 | `@penline/strike` | strikethrough mark (`<s>`), `Mod-Shift-s`, `~~text~~` input rule | – |
 | `@penline/font-size` | font-size mark | – |
+| `@penline/link` | link mark with safe hrefs: `setLink` / `unsetLink` / `toggleLink`, autolink on typing and paste, `Mod-k` | `@penline/link/react` (popover) |
 | `@penline/image` | image block: upload with preview, resize, alt text, safe `src` policy | `@penline/image/react` |
 | `@penline/mention` | `@` mentions with an async suggestion popup | `@penline/mention/react` |
 | `@penline/code-block` | code block with highlight.js highlighting, Tab indent, triple-Enter exit | `@penline/code-block/react` |
