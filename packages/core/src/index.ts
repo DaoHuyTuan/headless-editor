@@ -103,6 +103,7 @@ export type {
   EditorStorage,
 } from './editor'
 export type { Platform } from './keymap'
+export { markInputRule } from './input-rules'
 export { findTrigger } from './suggestion'
 export type { FindTriggerOptions, TriggerMatch } from './suggestion'
 export { clearHistory, rewriteHistoryData } from './history'

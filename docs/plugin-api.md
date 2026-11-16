@@ -217,6 +217,8 @@ These run after the core inserts typed text. They do not run for paste or for IM
 
 Example: `**text**` becomes bold.
 
+`markInputRule(markType, markerLength, data?)` builds the handler for that kind of rule. The rule's `match` must match `<marker><text><marker>` and nothing else (a lookbehind for what may precede is fine); the handler reads the length from `match[0]`. It deletes both markers (`markerLength` characters each), adds the mark to the text between them, and removes the mark from the stored marks so typing goes on plain. It returns `false` (nothing is deleted) when the block does not allow the mark or the markers are not in sibling texts of one parent. It works with several carets. `@penline/italic` uses `{ match: /(?<![*\p{L}\p{N}])\*([^*\s](?:[^*]*[^*\s])?)\*$/u, handler: markInputRule('italic', 1) }`.
+
 ### `handleDOMEvents: { keydown?, beforeinput?, input? }`
 Raw DOM handlers `(event, ctx) => boolean`. They run first, before keymaps and intents. Return `true` to claim the event: no other plugin sees it, and a claimed `keydown` or `beforeinput` is also prevented (`preventDefault()`), so the browser never edits the DOM itself. Claiming `input` only stops the other handlers (it has no default action). Use them when you need the raw event; a mention popup, for example, captures arrow keys while it is open. Prefer `keymap` and `onBeforeInput` when they are enough.
 

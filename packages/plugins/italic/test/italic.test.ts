@@ -164,6 +164,11 @@ describe('italic input rules', () => {
     expect(typed('snake_case_').getHTML()).toBe('<p>snake_case_</p>')
     expect(typed('2*3*').getHTML()).toBe('<p>2*3*</p>')
     expect(typed('**').getHTML()).toBe('<p>**</p>')
+    // A non-ASCII letter before the opening marker counts as a word character too.
+    expect(typed('café*x*').getHTML()).toBe('<p>café*x*</p>')
+    expect(typed('là_x_').getHTML()).toBe('<p>là_x_</p>')
+    // Punctuation before the marker is fine.
+    expect(typed('(*x*)').getHTML()).toBe('<p>(<em>x</em>)</p>')
   })
 
   it('does not clash with the bullet list rule at a line start', () => {

@@ -35,6 +35,12 @@ describe('strike plugin', () => {
     expect(ed.getHTML()).toBe('<p><s>abcd</s></p>')
   })
 
+  it('Ctrl-Shift-x toggles strike too', () => {
+    const ed = setup(doc(p(txt('abcd'))), sel([0, 0], 0, [0, 0], 4))
+    expect(ed.runKeymap('Ctrl-Shift-x')).toBe(true)
+    expect(ed.getHTML()).toBe('<p><s>abcd</s></p>')
+  })
+
   it('formatStrikeThrough input intent toggles strike', () => {
     const ed = setup(doc(p(txt('abcd'))), sel([0, 0], 0, [0, 0], 2))
     expect(ed.handleIntent({ inputType: 'formatStrikeThrough', data: null, range: null })).toBe(true)

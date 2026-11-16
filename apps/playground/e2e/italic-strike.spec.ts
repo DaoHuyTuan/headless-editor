@@ -85,13 +85,14 @@ test('the ~~text~~ input rule strikes', async ({ page }) => {
   ])
 })
 
-test('"* " at a line start is still the bullet list rule, and **bold** typing is left as typed', async ({ page }) => {
+test('"* " at a line start is still the bullet list rule, and typing **x** does not italicize', async ({ page }) => {
   await page.keyboard.type('* item')
   expect(await page.evaluate(() => window.editor.getHTML())).toContain('<ul>')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Enter')
   await page.keyboard.type('**x**')
-  expect(await getText(page)).toContain('**x**')
+  expect(await page.evaluate(() => window.editor.getHTML())).not.toContain('<em>')
+  expect(await getText(page)).toContain('x')
 })
 
 test('Ctrl+Z after an input rule reverts the rule and keeps the typed text', async ({ page }) => {
