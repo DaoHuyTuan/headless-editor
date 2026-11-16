@@ -19,6 +19,7 @@ export type StoryId =
   | 'lists'
   | 'dividerButton'
   | 'link'
+  | 'slashMenu'
 
 export interface Story {
   id: StoryId
@@ -327,6 +328,14 @@ export const stories: readonly Story[] = [
       '<p>Read the <a href="https://example.com/docs" title="Docs">documentation</a> or write to <a href="mailto:team@example.com">the team</a>.</p>' +
       '<p>Select some words here and press Ctrl/Cmd+K.</p>' +
       '<p><a href="https://example.com/start">Start</a> of a block.</p>',
+  },
+  {
+    id: 'slashMenu',
+    group: 'Slash menu',
+    slug: 'basic',
+    title: 'Slash menu',
+    description: 'Type / at the start of a line or after a space; filter, then Enter or Tab to run a command, Escape to close.',
+    content: '<p>Type / below to insert a block.</p><p></p>',
   },
 ]
 

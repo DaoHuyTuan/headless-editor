@@ -26,6 +26,7 @@
     "@penline/paragraph": "workspace:*",
     "@penline/react": "workspace:*",
     "@penline/strike": "workspace:*",
+    "@penline/slash-menu": "workspace:*",
     "@penline/table": "workspace:*",
     "@penline/tag": "workspace:*",
     "@penline/toggle": "workspace:*",
