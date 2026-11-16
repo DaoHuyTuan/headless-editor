@@ -10,6 +10,11 @@ body {
 .editor p {
   margin: 0 0 8px;
 }
+/* Links (@penline/link): preflight makes them look like plain text. */
+.editor a[href] {
+  color: var(--color-blue-700);
+  text-decoration: underline;
+}
 /* Unknown blocks render empty: give them a visible, clickable box. */
 .editor [data-penline-unknown] {
   min-height: 24px;

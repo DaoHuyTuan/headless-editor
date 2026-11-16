@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CodeBlockView } from '@penline/code-block/react'
+import { LinkPopover } from '@penline/link/react'
 import { taskItemView } from '@penline/list/react'
 import { MentionSuggestion, MentionView, type MentionViewProps } from '@penline/mention/react'
 import { EditorContent, useEditor } from '@penline/react'
@@ -32,6 +33,13 @@ const suggestionClassNames = {
   item: 'cursor-pointer px-2.5 py-0.5 data-[selected]:bg-blue-600 data-[selected]:text-white',
 }
 const mentionClassNames = { root: 'rounded-sm bg-blue-100 px-0.5 text-blue-800' }
+const linkPopoverClassNames = {
+  popup: 'z-10 mt-1 flex items-center gap-2 rounded border border-neutral-300 bg-white px-2 py-1 text-sm shadow-md data-[invalid]:border-red-500',
+  preview: 'max-w-60 truncate text-blue-700 underline',
+  editButton: 'cursor-pointer rounded px-1.5 hover:bg-neutral-100',
+  removeButton: 'cursor-pointer rounded px-1.5 text-red-700 hover:bg-neutral-100',
+  input: 'w-64 rounded border border-neutral-300 px-1.5 py-0.5 outline-none focus:border-blue-500',
+}
 
 /** Module-level for a stable identity (see `nodeViews`). */
 function PlaygroundMentionView(props: MentionViewProps) {
@@ -80,6 +88,7 @@ export function App() {
           <EditorContent editor={editor} className="editor min-h-50 whitespace-pre-wrap rounded border border-neutral-300 bg-white p-3 outline-none focus:border-blue-500" data-testid="editor" spellCheck={false} />
         </ImageViewKindContext.Provider>
         <MentionSuggestion editor={editor} classNames={suggestionClassNames} />
+        <LinkPopover editor={editor} classNames={linkPopoverClassNames} />
         <details data-testid="doc-panel" className="mt-4" onToggle={(e) => setDocOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer font-semibold">Document</summary>
           {/* Serializes on every transaction, so it only renders while open. */}

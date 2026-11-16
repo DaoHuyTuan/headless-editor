@@ -208,6 +208,9 @@ importers:
       '@penline/image':
         specifier: workspace:*
         version: link:../../packages/plugins/image
+      '@penline/link':
+        specifier: workspace:*
+        version: link:../../packages/plugins/link
       '@penline/list':
         specifier: workspace:*
         version: link:../../packages/plugins/list

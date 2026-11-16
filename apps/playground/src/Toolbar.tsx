@@ -18,6 +18,7 @@ const isBold = (_: unknown, editor: PlaygroundEditor) => editor.isActive('bold')
  */
 const canBold = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleBold()
 const inCodeBlock = (_: unknown, editor: PlaygroundEditor) => editor.isActive('codeBlock')
+const isLink = (_: unknown, editor: PlaygroundEditor) => editor.isActive('link')
 /** The size of the fontSize mark covering the selection, or `''` when there is none (or it is mixed). */
 const activeFontSize = (_: unknown, editor: PlaygroundEditor) =>
   FONT_SIZES.find((size) => editor.isActive('fontSize', { size })) ?? ''
@@ -27,6 +28,7 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
   const boldEnabled = useEditorState(editor, canBold)
   const fontSize = useEditorState(editor, activeFontSize)
   const code = useEditorState(editor, inCodeBlock)
+  const link = useEditorState(editor, isLink)
   const fileInput = useRef<HTMLInputElement>(null)
   // mousedown is prevented so the editor keeps focus and its selection.
   const keepFocus = (e: MouseEvent) => e.preventDefault()
@@ -83,6 +85,18 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
         onClick={() => (code ? editor.commands.exitCodeBlock() : editor.commands.setCodeBlock())}
       >
         Code
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="link"
+        data-active={link}
+        aria-pressed={link}
+        onMouseDown={keepFocus}
+        // Opens the link popover's URL input (the same request as Mod-k).
+        onClick={() => editor.storage.link.requestEdit()}
+      >
+        Link
       </button>
       <button type="button" className={BUTTON} data-testid="blockquote" onMouseDown={keepFocus} onClick={() => editor.commands.toggleBlockquote()}>
         Quote

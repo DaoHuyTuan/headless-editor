@@ -17,6 +17,7 @@
     "@penline/core": "workspace:*",
     "@penline/font-size": "workspace:*",
     "@penline/image": "workspace:*",
+    "@penline/link": "workspace:*",
     "@penline/list": "workspace:*",
     "@penline/mention": "workspace:*",
     "@penline/paragraph": "workspace:*",

@@ -15,6 +15,7 @@ export type StoryId =
   | 'table'
   | 'toggle'
   | 'lists'
+  | 'link'
 
 export interface Story {
   id: StoryId
@@ -261,6 +262,17 @@ export const stories: readonly Story[] = [
       '<ol><li><p>First</p></li><li><p>Second</p></li></ol>' +
       '<ul data-type="taskList"><li data-type="taskItem" data-checked><p>Done</p></li><li data-type="taskItem"><p>To do</p></li></ul>' +
       '<p>After the lists.</p>',
+  },
+  {
+    id: 'link',
+    group: 'Link',
+    slug: 'basic',
+    title: 'Link',
+    description:
+      'Put the caret in a link to open, edit or remove it; select text and press Ctrl/Cmd+K to link it. A URL typed before a space becomes a link.',
+    content:
+      '<p>Read the <a href="https://example.com/docs" title="Docs">documentation</a> or write to <a href="mailto:team@example.com">the team</a>.</p>' +
+      '<p>Select some words here and press Ctrl/Cmd+K.</p>',
   },
 ]
 
