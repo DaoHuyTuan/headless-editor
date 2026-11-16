@@ -140,7 +140,71 @@ test('a URL before Enter becomes a link and the paragraph splits', async ({ page
   await page.keyboard.type(' www.example.org')
   await page.keyboard.press('Enter')
   await expect.poll(() => inline(page, 1)).toEqual([SECOND[0] + ' ', '[www.example.org](https://www.example.org)'])
-  expect((await getDoc(page)).children).toHaveLength(3)
+  expect((await getDoc(page)).children).toHaveLength(4)
+  // One undo reverts the split and the link together (history groups the typing with the Enter).
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await getDoc(page)).children.length).toBe(3)
+  expect((await inline(page, 1)).some((s) => s.startsWith('['))).toBe(false)
+})
+
+test('pasted HTML keeps safe links and drops javascript: ones (their text kept)', async ({ page }) => {
+  await openLinks(page)
+  await setCaret(page, [1, 0], 0)
+  await page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.setData('text/html', '<a href="javascript:alert(1)">bad</a> and <a href="https://ok.example/">good</a> ')
+    dt.setData('text/plain', 'bad and good ')
+    window.editor.view!.root.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  })
+  // The pasted HTML's trailing space collapses away, as HTML whitespace does.
+  await expect.poll(() => inline(page, 1)).toEqual(['bad and ', '[good](https://ok.example/)', SECOND[0]])
+  expect(await page.locator('[data-testid=editor] a[href^="javascript"]').count()).toBe(0)
+})
+
+test('Backspace back to the end of a link, then typing, does not extend it', async ({ page }) => {
+  await openLinks(page)
+  // After "documentation " (offset 1 of " or write to ").
+  await setCaret(page, [0, 2], 1)
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('X')
+  await expect.poll(() => inline(page)).toEqual([
+    'Read the ',
+    '[documentation](https://example.com/docs)',
+    'Xor write to ',
+    '[the team](mailto:team@example.com)',
+    '.',
+  ])
+})
+
+test('typing at the start of a link at a block start does not extend it', async ({ page }) => {
+  await openLinks(page)
+  await setCaret(page, [2, 0], 0)
+  await page.keyboard.type('A ')
+  await expect.poll(() => inline(page, 2)).toEqual(['A ', '[Start](https://example.com/start)', ' of a block.'])
+})
+
+test('Mod-click on a link opens it in a new tab', async ({ page }) => {
+  await page.context().route('https://example.com/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: 'ok' }))
+  await openLinks(page)
+  const url = page.url()
+  const [tab] = await Promise.all([
+    page.context().waitForEvent('page'),
+    page.locator('[data-testid=editor] a', { hasText: 'documentation' }).click({ modifiers: ['ControlOrMeta'] }),
+  ])
+  await expect.poll(() => tab.url()).toBe('https://example.com/docs')
+  expect(page.url()).toBe(url)
+  await tab.close()
+})
+
+test('Escape in the URL input closes it and returns the focus to the editor', async ({ page }) => {
+  await openLinks(page)
+  await selectText(page, [1, 0], 7, 17)
+  await page.keyboard.press('ControlOrMeta+k')
+  await expect(urlInput(page)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(popover(page)).toHaveCount(0)
+  await expect(page.getByTestId('editor')).toBeFocused()
+  expect(await inline(page, 1)).toEqual(SECOND)
 })
 
 test('pasting a URL over a selection links it; a bare URL pasted at a caret is inserted linked', async ({ page }) => {

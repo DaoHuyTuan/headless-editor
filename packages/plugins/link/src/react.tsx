@@ -55,8 +55,12 @@ export interface LinkPopoverApi {
   submit(): boolean
   /** Removes the link around the selection and gives the focus back to the editor. */
   remove(): void
-  /** Leaves the input (or hides the preview until the selection moves) and gives the focus back to the editor. */
-  close(): void
+  /**
+   * Leaves the input (or hides the preview until the selection moves). Gives the focus back to the
+   * editor unless `restoreFocus: false` (the popover's blur uses that: the focus went elsewhere on
+   * purpose, e.g. another input or the page's sidebar).
+   */
+  close(options?: { restoreFocus?: boolean }): void
   inputProps: {
     value: string
     'aria-invalid': boolean
@@ -118,12 +122,25 @@ export function useLinkPopover(editor: AnyEditor): LinkPopoverApi {
     }
   }, [open])
 
+  // Escape in the editor hides the preview (until the selection moves).
+  useEffect(() => {
+    const root = editor.view?.root
+    if (!root || !showPreview || editing) return
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      setDismissed(editor.state.selection)
+    }
+    root.addEventListener('keydown', onKey)
+    return () => root.removeEventListener('keydown', onKey)
+  }, [editor, editor.view, showPreview, editing])
+
   const back = () => editor.view?.focus()
-  const close = () => {
+  const close = ({ restoreFocus = true }: { restoreFocus?: boolean } = {}) => {
     setEditing(false)
     setInvalid(false)
     setDismissed(editor.state.selection)
-    back()
+    if (restoreFocus) back()
   }
   const remove = () => {
     commands.unsetLink()
@@ -217,10 +234,14 @@ const keepFocus = (e: MouseEvent) => e.preventDefault()
 /**
  * The parts of the link popover. `Popup` renders (while open and positioned) a
  * `<div data-penline-link-popover data-editing? data-invalid?>` with `position: fixed` below the
- * link, through a portal to `document.body`; it closes the input when the focus leaves it. `Preview`
- * is an `<a target="_blank" rel="noopener noreferrer">` to the link; `EditButton` and `RemoveButton`
- * keep the editor's focus (their `mousedown` is prevented); `Input` is the URL input (Enter applies,
- * Escape closes).
+ * link, through a portal to `document.body`: `role="dialog"` (`aria-label="Edit link"`) while editing,
+ * else `role="toolbar"` (`aria-label="Link"`). When the focus leaves it while editing, the input
+ * closes without taking the focus back (it went elsewhere on purpose). `Preview` is an
+ * `<a target="_blank" rel="noopener noreferrer">` to the link; `EditButton` and `RemoveButton` are
+ * focusable buttons that keep the editor's focus on a mouse press (their `mousedown` is prevented);
+ * `Input` is the URL input (Enter applies, an empty value removes the link, Escape closes and gives
+ * the focus back to the editor). Keyboard flow: in a link, `Mod-k` opens the input with its href;
+ * Escape in the editor hides the preview.
  * @experimental Level 3 customization API; may change without a deprecation cycle.
  */
 export const LinkPopoverParts = {
@@ -228,12 +249,14 @@ export const LinkPopoverParts = {
     if (!value.open || !value.coords || typeof document === 'undefined') return null
     const onBlur = (e: FocusEvent<HTMLDivElement>) => {
       const next = e.relatedTarget as globalThis.Node | null
-      if (value.editing && !(next && e.currentTarget.contains(next))) value.close()
+      if (value.editing && !(next && e.currentTarget.contains(next))) value.close({ restoreFocus: false })
     }
     return createPortal(
       <LinkPopoverContext.Provider value={value}>
         <div
           data-penline-link-popover=""
+          role={value.editing ? 'dialog' : 'toolbar'}
+          aria-label={value.editing ? 'Edit link' : 'Link'}
           {...dataAttrs({ editing: value.editing, invalid: value.invalid })}
           className={className}
           style={{ position: 'fixed', left: value.coords.left, top: value.coords.bottom }}

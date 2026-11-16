@@ -124,6 +124,47 @@ describe('LinkPopover', () => {
     )
   })
 
+  it('focus moving to another input closes the URL input and stays there; Escape gives it back to the editor', () => {
+    const t = setup(sel([0, 2], 1, [0, 2], 4))
+    const other = document.createElement('input')
+    document.body.appendChild(other)
+    act(() => {
+      fireEvent.keyDown(t.root, { key: 'k', ctrlKey: true })
+    })
+    expect(t.popup()!.getAttribute('role')).toBe('dialog')
+    expect(t.popup()!.getAttribute('aria-label')).toBe('Edit link')
+    act(() => {
+      other.focus()
+      fireEvent.blur(t.input()!, { relatedTarget: other })
+    })
+    expect(t.input()).toBeNull()
+    expect(document.activeElement).toBe(other)
+    // Escape in the input: closes and refocuses the editor.
+    act(() => {
+      fireEvent.keyDown(t.root, { key: 'k', ctrlKey: true })
+    })
+    act(() => fireEvent.keyDown(t.input()!, { key: 'Escape' }))
+    expect(t.input()).toBeNull()
+    expect(document.activeElement).toBe(t.root)
+    other.remove()
+  })
+
+  it('the preview is a toolbar; Escape in the editor hides it until the selection moves', () => {
+    const t = setup(sel([0, 1], 2))
+    expect(t.popup()!.getAttribute('role')).toBe('toolbar')
+    expect(t.popup()!.getAttribute('aria-label')).toBe('Link')
+    act(() => {
+      fireEvent.keyDown(t.root, { key: 'Escape' })
+    })
+    expect(t.popup()).toBeNull()
+    act(() => {
+      const tr = t.editor().createTransaction()
+      tr.setSelection(sel([0, 1], 1))
+      t.editor().dispatch(tr)
+    })
+    expect(t.popup()).not.toBeNull()
+  })
+
   it('parts and classNames customize the popover', () => {
     const t = setup(sel([0, 1], 2), { parts: { removeButton: false }, classNames: { popup: 'pop', preview: 'pv' } })
     expect(t.popup()!.className).toBe('pop')

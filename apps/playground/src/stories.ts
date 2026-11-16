@@ -272,7 +272,8 @@ export const stories: readonly Story[] = [
       'Put the caret in a link to open, edit or remove it; select text and press Ctrl/Cmd+K to link it. A URL typed before a space becomes a link.',
     content:
       '<p>Read the <a href="https://example.com/docs" title="Docs">documentation</a> or write to <a href="mailto:team@example.com">the team</a>.</p>' +
-      '<p>Select some words here and press Ctrl/Cmd+K.</p>',
+      '<p>Select some words here and press Ctrl/Cmd+K.</p>' +
+      '<p><a href="https://example.com/start">Start</a> of a block.</p>',
   },
 ]
 

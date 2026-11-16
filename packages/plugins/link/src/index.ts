@@ -10,6 +10,7 @@
  */
 import { z } from 'zod'
 import {
+  comparePath,
   comparePoint,
   definePlugin,
   getNode,
@@ -19,8 +20,10 @@ import {
   mainRange,
   mergeAttrs,
   parentPath,
+  pointEquals,
   textEntries,
   toRange,
+  transformPoint,
   type Command,
   type Data,
   type DeepReadonly,
@@ -55,6 +58,7 @@ function normalizeUrl(url: string): string {
  * `file:`, …) is null. The scheme is read the way browsers do (the image plugin's `safeSrc` rule):
  * after stripping leading/trailing C0 controls and spaces and removing tabs and newlines anywhere.
  */
+// TODO(core): switch to the shared core `safeUrl` once it lands (planned core branch).
 export function safeHref(href: string): string | null {
   if (typeof href !== 'string') return null
   const url = normalizeUrl(href)
@@ -257,12 +261,31 @@ function unsetLink(tr: Transaction, name: string): boolean {
 // Autolink
 // ---------------------------------------------------------------------------------------------
 
-/** A URL ending the text: preceded by whitespace or the run start. */
-const URL_AT_END = /(?<!\S)((?:https?:\/\/[^\s/?#]+|www\.[^\s/?#]+\.[^\s/?#]+|mailto:[^\s@]+@[^\s@]+)\S*)$/i
+/**
+ * A URL ending the text: at the run start or after whitespace, `(`, a quote or a GFM emphasis
+ * delimiter (`*`, `_`, `~`). Bare emails (no `mailto:`) are not autolinked.
+ */
+const URL_AT_END = /(?<![^\s("'*_~])((?:https?:\/\/[^\s/?#]+|www\.[^\s/?#]+\.[^\s/?#]+|mailto:[^\s@]+@[^\s@]+)\S*)$/i
+/** What the input rule fires on: such a URL followed by the whitespace just typed. */
+const URL_TYPED = /(?<![^\s("'*_~])(?:https?:\/\/|www\.|mailto:)\S+\s$/i
 /** A whole pasted text that is a URL. */
 const URL_ONLY = /^(?:(?:https?:\/\/|www\.)[^\s/?#]+\S*|mailto:[^\s@]+@\S+|tel:[+\d][\d\s().-]*)$/i
-/** What a typed URL ends with that is punctuation, not part of it. */
-const TRAILING = /[.,;:!?'"]$/
+/** Punctuation a typed URL ends with that is not part of it (GFM: `?!.,:*_~`, plus `;` and quotes). */
+const TRAILING = /[.,;:!?'"*_~]$/
+/** Closing brackets left out of a URL's end when unbalanced in it. */
+const CLOSERS: Record<string, string> = { ')': '(', ']': '[', '}': '{', '>': '<' }
+
+const count = (s: string, c: string) => s.split(c).length - 1
+
+/** `url` without the trailing punctuation and unbalanced closing brackets that end it. */
+function trimUrl(url: string): string {
+  for (;;) {
+    const last = url[url.length - 1] ?? ''
+    const opener = CLOSERS[last]
+    if (TRAILING.test(url) || (opener !== undefined && count(url, opener) < count(url, last))) url = url.slice(0, -1)
+    else return url
+  }
+}
 
 const hrefOf = (url: string) => (/^www\./i.test(url) ? `https://${url}` : url)
 
@@ -295,9 +318,7 @@ function autolinkAt(tr: Transaction, point: Point, name: string): boolean {
   const { texts, text } = runBefore(tr.doc, point)
   const m = URL_AT_END.exec(text)
   if (!m) return false
-  let url = m[1]!
-  while (TRAILING.test(url) || (url.endsWith(')') && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)))
-    url = url.slice(0, -1)
+  const url = trimUrl(m[1]!)
   const href = hrefOf(url)
   if (!URL_AT_END.test(url) || safeHref(href) === null) return false
   const range = { start: pointIn(texts, m.index), end: pointIn(texts, m.index + url.length) }
@@ -307,15 +328,49 @@ function autolinkAt(tr: Transaction, point: Point, name: string): boolean {
   return tr.rejected === null
 }
 
-/** Links the URL before each caret, in its own tr (Enter: the split follows); never claims the key. */
-function autolinkBeforeSplit(ctx: { editor: { state: EditorState; createTransaction(): Transaction; dispatch(tr: Transaction): void }; name: string; options: LinkOptions }): false {
-  const sel = ctx.editor.state.selection
-  if (!ctx.options.autolink || !sel || isNodeSelection(sel) || sel.ranges.some((r) => comparePoint(toRange(r).start, toRange(r).end) !== 0))
-    return false
+/** Whether `point` is at the end of the last text of its textblock. */
+function atBlockEnd(doc: DeepReadonly<Doc>, point: Point): boolean {
+  const node = getNode(doc, point.path)
+  if (!isText(node) || point.offset !== node.text.length) return false
+  const parent = getNode(doc, parentPath(point.path))
+  const children = parent && isElement(parent) ? (parent.children ?? []) : []
+  return point.path[point.path.length - 1] === children.length - 1
+}
+
+/**
+ * After a block split (Enter, Shift-Enter, a list or code-block Enter: any input or command tr that
+ * moved a caret to the start of another textblock while the text before it now ends its block),
+ * links the URL that ends the block before each such caret. It is appended to the split, so one
+ * undo reverts both (unlike the space path, an input rule, whose first undo reverts only the link).
+ */
+function autolinkAfterSplit(
+  trs: readonly Transaction[],
+  oldState: EditorState,
+  ctx: { editor: { createTransaction(): Transaction }; name: string; options: LinkOptions },
+): Transaction | null {
+  const sel = oldState.selection
+  if (!ctx.options.autolink || !sel || isNodeSelection(sel)) return null
+  if (!trs.some((t) => t.docChanged && (t.meta.origin === 'input' || t.meta.origin === 'command') && !t.meta.inputRule)) return null
+  const ops = trs.flatMap((t) => (t.meta.origin === 'history' ? [] : t.ops))
+  const ends: Point[] = []
+  for (const range of sel.ranges) {
+    if (!pointEquals(range.anchor, range.focus)) continue
+    let before: Point | null = range.focus
+    let after: Point | null = range.focus
+    for (const op of ops) {
+      before = before && transformPoint(before, op, 'backward')
+      after = after && transformPoint(after, op, 'forward')
+    }
+    if (!before || !after || after.offset !== 0 || comparePath(parentPath(before.path), parentPath(after.path)) === 0) continue
+    ends.push(before)
+  }
+  if (ends.length === 0) return null
   const tr = ctx.editor.createTransaction()
-  tr.meta.origin = 'input'
-  if (eachRange(tr, (range, t) => autolinkAt(t, range.focus, ctx.name)) && tr.docChanged) ctx.editor.dispatch(tr)
-  return false
+  // Last first: linking one URL splits texts, which would shift the paths of later ones in that block.
+  ends.sort((a, b) => comparePoint(b, a))
+  let did = false
+  for (const end of ends) if (atBlockEnd(tr.doc, end) && autolinkAt(tr, end, ctx.name)) did = true
+  return did && tr.docChanged ? tr : null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -328,6 +383,7 @@ function autolinkBeforeSplit(ctx: { editor: { state: EditorState; createTransact
  * it (a stored-marks-only tr, no ops), so the link does not grow. The stored marks are one set for
  * the whole selection, so with several carets one at an end drops the link for all.
  */
+// TODO(core): replace with `inclusive: false` on the mark spec once core `MarkSpec.inclusive` lands (planned core branch).
 function keepLinkFromGrowing(intent: InputIntent, ctx: { editor: { state: EditorState; createTransaction(): Transaction; dispatch(tr: Transaction): void }; name: string }): void {
   const state = ctx.editor.state
   const sel = state.selection
@@ -374,20 +430,32 @@ function pasteUrl(intent: InputIntent, ctx: { editor: { state: EditorState; crea
   return true
 }
 
+/** The attribute every rendered link mark carries (`data-penline-link`): the click handler only acts on these. */
+export const LINK_ATTR = 'data-penline-link'
+
+/** `rel` with `noopener` added when the effective target is `_blank` and it lacks it. */
+function relFor(rel: string, target: string | number | undefined): string | undefined {
+  const tokens = (rel ?? '').split(/\s+/).filter(Boolean)
+  if (target === '_blank' && !tokens.includes('noopener')) tokens.push('noopener')
+  return tokens.length > 0 ? tokens.join(' ') : undefined
+}
+
 export const link = definePlugin({
   name: NAME,
-  // Before the other plugins' Enter (code block 150, lists): the autolink there never claims the key.
-  priority: 200,
   mark: {
-    render: (data, { options }) => ({
-      tag: 'a',
-      attrs: mergeAttrs(options.HTMLAttributes, {
+    // `title` / `target` are set only when the data has them, so an `HTMLAttributes` default (e.g.
+    // `target: '_blank'`) applies to links without one. A `_blank` target always gets `noopener`.
+    render: (data, { options }) => {
+      const attrs: HTMLAttributes = {
         href: typeof data.href === 'string' ? (safeHref(data.href) ?? undefined) : undefined,
-        title: typeof data.title === 'string' ? data.title : undefined,
-        target: typeof data.target === 'string' ? data.target : undefined,
-        rel: options.rel,
-      }),
-    }),
+        [LINK_ATTR]: '',
+      }
+      if (typeof data.title === 'string') attrs.title = data.title
+      if (typeof data.target === 'string') attrs.target = data.target
+      const target = attrs.target ?? options.HTMLAttributes.target
+      attrs.rel = relFor(options.rel, target)
+      return { tag: 'a', attrs: mergeAttrs(options.HTMLAttributes, attrs) }
+    },
   },
   data: z.object({
     href: z.string().refine((href) => safeHref(href) !== null, 'Unsafe link href'),
@@ -451,11 +519,10 @@ export const link = definePlugin({
   },
   keymap: (ctx) => ({
     'Mod-k': () => ctx.storage.requestEdit(),
-    Enter: () => autolinkBeforeSplit(ctx),
   }),
   inputRules: [
     {
-      match: /(?<!\S)(?:https?:\/\/|www\.|mailto:)\S+\s$/i,
+      match: URL_TYPED,
       handler: (ctx, _match, range, tr) =>
         ctx.options.autolink && range.end.offset > 0 && autolinkAt(tr, { path: range.end.path, offset: range.end.offset - 1 }, ctx.name),
     },
@@ -475,9 +542,10 @@ export const link = definePlugin({
       },
     },
   ],
+  // Enter / Shift-Enter after a URL: linked in the split's own undo step.
+  appendTransaction: (trs, oldState, _newState, ctx) => autolinkAfterSplit(trs, oldState, ctx),
   onBeforeInput: (intent, ctx) => {
     if (intent.inputType === 'insertFromPaste') return pasteUrl(intent, ctx)
-    if (intent.inputType === 'insertParagraph') return autolinkBeforeSplit(ctx)
     if (intent.inputType === 'insertText') keepLinkFromGrowing(intent, ctx)
     return false
   },
@@ -485,7 +553,7 @@ export const link = definePlugin({
   onMount: (_ctx, view) => {
     const root = view.root
     const onClick = (e: MouseEvent) => {
-      const a = (e.target as Element | null)?.closest?.('a[href]')
+      const a = (e.target as Element | null)?.closest?.(`a[href][${LINK_ATTR}]`)
       if (!a || !root.contains(a)) return
       e.preventDefault()
       if (!e.ctrlKey && !e.metaKey) return

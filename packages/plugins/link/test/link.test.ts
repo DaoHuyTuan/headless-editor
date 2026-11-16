@@ -55,7 +55,25 @@ describe('schema and HTML', () => {
       doc: doc(p(txt('go', L('https://a.com', { title: 'A', target: '_blank' })))),
     })
     expect(ed.getHTML()).toBe(
-      '<p><a class="lnk" href="https://a.com" title="A" target="_blank" rel="noopener noreferrer nofollow">go</a></p>',
+      '<p><a class="lnk" href="https://a.com" data-penline-link="" title="A" target="_blank" rel="noopener noreferrer nofollow">go</a></p>',
+    )
+  })
+
+  it('a _blank target always gets noopener, also with an overridden rel or an HTMLAttributes target', () => {
+    const custom = createTestEditor({
+      plugins: [paragraph, link.configure({ rel: 'nofollow' })],
+      doc: doc(p(txt('a', L('/a', { target: '_blank' })), txt('b', L('/b')))),
+    })
+    expect(custom.getHTML()).toBe(
+      '<p><a href="/a" data-penline-link="" target="_blank" rel="nofollow noopener">a</a><a href="/b" data-penline-link="" rel="nofollow">b</a></p>',
+    )
+    // An HTMLAttributes default target applies to links without one (no undefined key overrides it).
+    const defaults = createTestEditor({
+      plugins: [paragraph, link.configure({ rel: '', HTMLAttributes: { target: '_blank' } })],
+      doc: doc(p(txt('a', L('/a')), txt('b', L('/b', { target: '_self' })))),
+    })
+    expect(defaults.getHTML()).toBe(
+      '<p><a target="_blank" href="/a" data-penline-link="" rel="noopener">a</a><a target="_self" href="/b" data-penline-link="">b</a></p>',
     )
   })
 
@@ -71,6 +89,12 @@ describe('schema and HTML', () => {
     const ed = setup(doc(p(txt('ab'))), sel([0, 0], 0, [0, 0], 2))
     expect(ed.commands.setMark('link', { href: 'javascript:alert(1)' })).toBe(false)
     expect(json(ed)).toEqual(stripIds(doc(p(txt('ab')))))
+  })
+
+  it('a JSON doc with a javascript: href loads with the text kept and the link dropped', () => {
+    const ed = createTestEditor({ plugins, doc: doc(p(txt('x', L('javascript:alert(1)')), txt('y', L('/ok')))) })
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('x'), txt('y', L('/ok'))))))
+    expect(ed.getHTML()).not.toContain('javascript')
   })
 })
 
@@ -209,10 +233,86 @@ describe('autolink', () => {
     expect(json(c)).toEqual(stripIds(doc(el('code', txt('https://a.com ')))))
   })
 
-  it('a url before Enter becomes a link and the block still splits', () => {
+  const enter = (ed: ReturnType<typeof setup>, inputType = 'insertParagraph') => ed.handleIntent({ inputType, data: null, range: null })
+
+  it('a url before Enter becomes a link in the split; one undo reverts both', () => {
     const ed = setup(doc(p(txt('go https://a.com'))), sel([0, 0], 16))
     expect(ed.runKeymap('Enter')).toBe(false)
-    expect(json(ed)).toEqual(stripIds(doc(p(txt('go '), txt('https://a.com', L('https://a.com'))))))
+    enter(ed)
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('go '), txt('https://a.com', L('https://a.com'))), p(txt('')))))
+    expect(ed.state.selection).toEqual(sel([1, 0], 0))
+    ed.commands.undo()
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('go https://a.com')))))
+    expect(ed.state.selection).toEqual(sel([0, 0], 16))
+  })
+
+  it('Shift-Enter (insertLineBreak) and the splitBlock command autolink too', () => {
+    const ed = setup(doc(p(txt('https://a.com'))), sel([0, 0], 13))
+    enter(ed, 'insertLineBreak')
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('https://a.com', L('https://a.com'))), p(txt('')))))
+    const cmd = setup(doc(p(txt('https://b.com'))), sel([0, 0], 13))
+    cmd.commands.splitBlock()
+    expect(json(cmd)).toEqual(stripIds(doc(p(txt('https://b.com', L('https://b.com'))), p(txt('')))))
+  })
+
+  it('Enter in the middle of a block links only a url that ends the first half; a split after plain text links nothing', () => {
+    const ed = setup(doc(p(txt('https://a.com rest'))), sel([0, 0], 13))
+    enter(ed)
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('https://a.com', L('https://a.com'))), p(txt(' rest')))))
+    const plain = setup(doc(p(txt('hello'))), sel([0, 0], 5))
+    enter(plain)
+    expect(json(plain)).toEqual(stripIds(doc(p(txt('hello')), p(txt('')))))
+  })
+
+  it('Enter at several carets links the url before each', () => {
+    const ed = setup(
+      doc(p(txt('a https://a.com')), p(txt('b www.b.com'))),
+      createSelection([range(15, 15, [0, 0]), range(11, 11, [1, 0])]),
+    )
+    enter(ed)
+    expect(json(ed)).toEqual(
+      stripIds(
+        doc(
+          p(txt('a '), txt('https://a.com', L('https://a.com'))),
+          p(txt('')),
+          p(txt('b '), txt('www.b.com', L('https://www.b.com'))),
+          p(txt('')),
+        ),
+      ),
+    )
+  })
+
+  it.each([
+    ['(https://a.com) ', '(', 'https://a.com', ') '],
+    ['"https://a.com" ', '"', 'https://a.com', '" '],
+    ['*https://a.com* ', '*', 'https://a.com', '* '],
+    ['_www.a.com_ ', '_', 'www.a.com', '_ '],
+    ['~https://a.com~ ', '~', 'https://a.com', '~ '],
+    ['https://a.com/x] ', '', 'https://a.com/x', '] '],
+    ['https://a.com/x}. ', '', 'https://a.com/x', '}. '],
+    ['https://a.com> ', '', 'https://a.com', '> '],
+    ['https://a.com/(x) ', '', 'https://a.com/(x)', ' '],
+    ['https://a.com/[x] ', '', 'https://a.com/[x]', ' '],
+  ])('typing %j links only the url', (typed, before, url, after) => {
+    const ed = setup(doc(p(txt(''))), sel([0, 0], 0))
+    type(ed, typed)
+    const href = url.startsWith('www.') ? `https://${url}` : url
+    const children = [...(before ? [txt(before)] : []), txt(url, L(href)), txt(after)]
+    expect(json(ed)).toEqual(stripIds(doc(p(...children))))
+  })
+
+  it('a url after another character ([, <, a letter) is not autolinked', () => {
+    for (const typed of ['[https://a.com ', '<https://a.com ', 'xhttps://a.com ']) {
+      const ed = setup(doc(p(txt(''))), sel([0, 0], 0))
+      type(ed, typed)
+      expect(json(ed)).toEqual(stripIds(doc(p(txt(typed)))))
+    }
+  })
+
+  it('a bare email is not autolinked', () => {
+    const ed = setup(doc(p(txt(''))), sel([0, 0], 0))
+    type(ed, 'me@a.com ')
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('me@a.com ')))))
   })
 })
 
@@ -268,6 +368,14 @@ describe('click', () => {
     const modClick = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
     a.dispatchEvent(modClick)
     expect(open).toHaveBeenCalledWith('https://a.com', '_blank', 'noopener,noreferrer')
+    // An anchor that is not a rendered link mark (e.g. inside a node view) is left alone.
+    const other = document.createElement('a')
+    other.href = 'https://b.com'
+    root.appendChild(other)
+    const plain = new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })
+    other.dispatchEvent(plain)
+    expect(plain.defaultPrevented).toBe(false)
+    expect(open).toHaveBeenCalledTimes(1)
     ed.destroy()
     root.remove()
   })
