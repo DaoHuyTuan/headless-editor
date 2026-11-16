@@ -15,6 +15,7 @@ export type StoryId =
   | 'table'
   | 'toggle'
   | 'lists'
+  | 'dividerButton'
 
 export interface Story {
   id: StoryId
@@ -261,6 +262,19 @@ export const stories: readonly Story[] = [
       '<ol><li><p>First</p></li><li><p>Second</p></li></ol>' +
       '<ul data-type="taskList"><li data-type="taskItem" data-checked><p>Done</p></li><li data-type="taskItem"><p>To do</p></li></ul>' +
       '<p>After the lists.</p>',
+  },
+  {
+    id: 'dividerButton',
+    group: 'Divider and button',
+    slug: 'basic',
+    title: 'Divider and button',
+    description:
+      'Type "---" in an empty paragraph for a divider; click a button to select it and edit its label, link and style.',
+    content:
+      '<p>Above the rule.</p><hr><p>Below the rule.</p>' +
+      '<a role="button" href="https://example.com" data-variant="primary">Sign up</a>' +
+      '<a role="button" data-variant="secondary">Learn more</a>' +
+      '<p>After the buttons.</p>',
   },
 ]
 

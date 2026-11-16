@@ -13,8 +13,10 @@
   "dependencies": {
     "@penline/blockquote": "workspace:*",
     "@penline/bold": "workspace:*",
+    "@penline/button": "workspace:*",
     "@penline/code-block": "workspace:*",
     "@penline/core": "workspace:*",
+    "@penline/divider": "workspace:*",
     "@penline/font-size": "workspace:*",
     "@penline/image": "workspace:*",
     "@penline/list": "workspace:*",

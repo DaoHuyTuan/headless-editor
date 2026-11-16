@@ -196,12 +196,18 @@ importers:
       '@penline/bold':
         specifier: workspace:*
         version: link:../../packages/plugins/bold
+      '@penline/button':
+        specifier: workspace:*
+        version: link:../../packages/plugins/button
       '@penline/code-block':
         specifier: workspace:*
         version: link:../../packages/plugins/code-block
       '@penline/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@penline/divider':
+        specifier: workspace:*
+        version: link:../../packages/plugins/divider
       '@penline/font-size':
         specifier: workspace:*
         version: link:../../packages/plugins/font-size

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ButtonView } from '@penline/button/react'
 import { CodeBlockView } from '@penline/code-block/react'
 import { taskItemView } from '@penline/list/react'
 import { MentionSuggestion, MentionView, type MentionViewProps } from '@penline/mention/react'
@@ -20,12 +21,17 @@ import { useStory } from './use-story'
 const nativeToggle = new URLSearchParams(window.location.search).get('nativeToggle') === '1'
 const nodeViews = {
   image: PlaygroundImageView,
+  button: ButtonView,
   mention: PlaygroundMentionView,
   codeBlock: CodeBlockView,
   taskItem: taskItemView,
   ...(nativeToggle ? {} : toggleNodeViews),
 }
-const pluginOptions = { image: { upload: fakeUpload, onUploadError }, mention: { fetchUsers } }
+/** The button's `onAction` (edit mode never navigates): the playground records the clicks for the e2e tests. */
+function onButtonAction(data: unknown) {
+  ;((window as unknown as { buttonActions?: unknown[] }).buttonActions ??= []).push(data)
+}
+const pluginOptions = { image: { upload: fakeUpload, onUploadError }, mention: { fetchUsers }, button: { onAction: onButtonAction } }
 const suggestionClassNames = {
   popup: 'z-10 mt-0.5 min-w-35 rounded border border-neutral-300 bg-white shadow-md',
   list: 'm-0 list-none py-1 pl-0',
