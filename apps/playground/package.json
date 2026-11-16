@@ -26,6 +26,7 @@
     "@penline/react": "workspace:*",
     "@penline/strike": "workspace:*",
     "@penline/table": "workspace:*",
+    "@penline/tag": "workspace:*",
     "@penline/toggle": "workspace:*",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

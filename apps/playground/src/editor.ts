@@ -12,8 +12,9 @@ import { strike } from '@penline/strike'
 import { mention } from '@penline/mention'
 import { paragraph } from '@penline/paragraph'
 import { tablePlugins } from '@penline/table'
+import { tag } from '@penline/tag'
 import { togglePlugins } from '@penline/toggle'
 
-export const plugins = [paragraph, bold, italic, strike, fontSize, image, mention, codeBlock, blockquote, ...tablePlugins, ...togglePlugins, ...lists, divider, button] as const
+export const plugins = [paragraph, bold, italic, strike, fontSize, image, mention, codeBlock, blockquote, ...tablePlugins, ...togglePlugins, ...lists, divider, button, tag] as const
 
 export type PlaygroundEditor = Editor<typeof plugins>

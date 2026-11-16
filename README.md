@@ -194,6 +194,7 @@ In JSON, an element whose `type` no plugin knows is kept as an opaque, non-edita
 | `@penline/toggle` | collapsible block (summary and body, `<details>`), `>> ` input rule | `@penline/toggle/react` |
 | `@penline/divider` | horizontal rule block: `insertDivider`, `---` / `***` / `___` input rules | – |
 | `@penline/button` | button block (label, safe link, variant): `insertButton`, `updateButton`, inline editor view | `@penline/button/react` |
+| `@penline/tag` | `#label` tags with an async suggestion popup, "Create #query", safe colors | `@penline/tag/react` |
 | `@penline/list` | bullet, ordered and task lists: nesting with Tab / Shift-Tab, Enter and Backspace in items, `- ` / `1. ` / `[ ] ` input rules | `@penline/list/react` (task item) |
 
 Undo and redo (`Mod-z`, `Mod-Shift-z`) are built in. Pass `history: false` to turn them off.

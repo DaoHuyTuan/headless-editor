@@ -8,5 +8,7 @@ declare global {
     editor: PlaygroundEditor
     /** Every fake `fetchUsers` request, in sending order (dev only; read by the e2e race test). */
     usersRequests?: UsersRequest[]
+    /** The labels created through the tag popup's "Create #…" entry (dev only; read by e2e). */
+    createdTags?: string[]
   }
 }
