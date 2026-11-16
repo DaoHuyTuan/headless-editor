@@ -183,6 +183,8 @@ In JSON, an element whose `type` no plugin knows is kept as an opaque, non-edita
 |---|---|---|
 | `@penline/paragraph` | the default block | – |
 | `@penline/bold` | bold mark, `Mod-b` | – |
+| `@penline/italic` | italic mark (`<em>`), `Mod-i`, `*text*` / `_text_` input rules | – |
+| `@penline/strike` | strikethrough mark (`<s>`), `Mod-Shift-s`, `~~text~~` input rule | – |
 | `@penline/font-size` | font-size mark | – |
 | `@penline/image` | image block: upload with preview, resize, alt text, safe `src` policy | `@penline/image/react` |
 | `@penline/mention` | `@` mentions with an async suggestion popup | `@penline/mention/react` |

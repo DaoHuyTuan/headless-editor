@@ -6,6 +6,7 @@ export type StoryId =
   | 'pastedHtml'
   | 'unknownBlock'
   | 'bold'
+  | 'marks'
   | 'fontSizes'
   | 'image'
   | 'customImage'
@@ -176,6 +177,17 @@ export const stories: readonly Story[] = [
     title: 'Bold',
     description: 'Select text and press Ctrl/Cmd+B to toggle bold.',
     content: '<p>Some <strong>bold</strong> text and some <b>more bold</b>.</p>',
+  },
+  {
+    id: 'marks',
+    group: 'Marks',
+    slug: 'bold-italic-strike',
+    title: 'Marks',
+    description:
+      'Bold (Ctrl/Cmd+B), italic (Ctrl/Cmd+I, *text*, _text_) and strikethrough (Ctrl/Cmd+Shift+S, ~~text~~) combine.',
+    content:
+      '<p>Plain, <strong>bold</strong>, <em>italic</em>, <s>struck</s> and <strong><em><s>all three</s></em></strong>.</p>' +
+      '<p>Pasted markup: <i>i</i>, <del>del</del> and <span style="text-decoration:line-through">line-through</span>.</p>',
   },
   {
     id: 'fontSizes',

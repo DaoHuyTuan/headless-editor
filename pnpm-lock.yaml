@@ -208,6 +208,9 @@ importers:
       '@penline/image':
         specifier: workspace:*
         version: link:../../packages/plugins/image
+      '@penline/italic':
+        specifier: workspace:*
+        version: link:../../packages/plugins/italic
       '@penline/list':
         specifier: workspace:*
         version: link:../../packages/plugins/list
@@ -220,6 +223,9 @@ importers:
       '@penline/react':
         specifier: workspace:*
         version: link:../../packages/react
+      '@penline/strike':
+        specifier: workspace:*
+        version: link:../../packages/plugins/strike
       '@penline/table':
         specifier: workspace:*
         version: link:../../packages/plugins/table

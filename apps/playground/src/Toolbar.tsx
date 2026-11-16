@@ -17,6 +17,10 @@ const isBold = (_: unknown, editor: PlaygroundEditor) => editor.isActive('bold')
  * selection, as `mousedown` is prevented).
  */
 const canBold = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleBold()
+const isItalic = (_: unknown, editor: PlaygroundEditor) => editor.isActive('italic')
+const canItalic = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleItalic()
+const isStrike = (_: unknown, editor: PlaygroundEditor) => editor.isActive('strike')
+const canStrike = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleStrike()
 const inCodeBlock = (_: unknown, editor: PlaygroundEditor) => editor.isActive('codeBlock')
 /** The size of the fontSize mark covering the selection, or `''` when there is none (or it is mixed). */
 const activeFontSize = (_: unknown, editor: PlaygroundEditor) =>
@@ -25,6 +29,10 @@ const activeFontSize = (_: unknown, editor: PlaygroundEditor) =>
 export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
   const bold = useEditorState(editor, isBold)
   const boldEnabled = useEditorState(editor, canBold)
+  const italic = useEditorState(editor, isItalic)
+  const italicEnabled = useEditorState(editor, canItalic)
+  const strike = useEditorState(editor, isStrike)
+  const strikeEnabled = useEditorState(editor, canStrike)
   const fontSize = useEditorState(editor, activeFontSize)
   const code = useEditorState(editor, inCodeBlock)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -61,6 +69,30 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
         onClick={() => editor.commands.toggleBold()}
       >
         <strong>B</strong>
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="italic"
+        data-active={italic}
+        aria-pressed={italic}
+        disabled={!italicEnabled}
+        onMouseDown={keepFocus}
+        onClick={() => editor.commands.toggleItalic()}
+      >
+        <em>I</em>
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="strike"
+        data-active={strike}
+        aria-pressed={strike}
+        disabled={!strikeEnabled}
+        onMouseDown={keepFocus}
+        onClick={() => editor.commands.toggleStrike()}
+      >
+        <s>S</s>
       </button>
       <select
         className="rounded border border-neutral-300 bg-white"
