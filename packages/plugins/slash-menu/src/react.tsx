@@ -62,7 +62,7 @@ function groupsOf(items: readonly SlashItem[]): SlashMenuGroup[] {
  * focus (a blur would close the menu).
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
-export function useSlashMenu(editor: AnyEditor): SlashMenuApi {
+export function useSlashMenu(editor: AnyEditor, { ariaLabel = 'Commands' }: { ariaLabel?: string } = {}): SlashMenuApi {
   const st: SlashMenuState = usePluginState(editor, slashMenu)
   const [, reposition] = useReducer((n: number) => n + 1, 0)
   const listId = useId()
@@ -89,6 +89,12 @@ export function useSlashMenu(editor: AnyEditor): SlashMenuApi {
       root.removeAttribute('aria-activedescendant')
     }
   }, [editor, listId, st.open, active])
+  // Keep the highlighted option visible in a scrolling popup (after the render that moved it).
+  useEffect(() => {
+    if (!active || typeof document === 'undefined') return
+    const option = document.getElementById(active)
+    if (option && typeof option.scrollIntoView === 'function') option.scrollIntoView({ block: 'nearest' })
+  }, [active])
   const commands = (editor as unknown as SlashEditor).commands
   const select = (i: number) => {
     if (st.items[i]) commands.selectSlashItem(i)
@@ -105,7 +111,7 @@ export function useSlashMenu(editor: AnyEditor): SlashMenuApi {
     close: () => {
       commands.closeSlashMenu()
     },
-    listProps: { role: 'listbox', id: listId, 'aria-label': 'Commands' },
+    listProps: { role: 'listbox', id: listId, 'aria-label': ariaLabel },
     groupProps: (g) => ({ role: 'group', ...(groups[g]?.label !== undefined ? { 'aria-labelledby': groupLabelId(g) } : {}) }),
     groupLabelId,
     itemProps: (i) => ({
@@ -209,7 +215,7 @@ export const SlashMenuParts = {
   },
   Empty({ className, children }: SlashMenuPartProps) {
     return (
-      <div data-part="empty" className={className}>
+      <div data-part="empty" role="status" aria-live="polite" className={className}>
         {children}
       </div>
     )
@@ -233,8 +239,10 @@ export interface SlashMenuProps extends ViewCustomization<Parts> {
    * `<span data-part="title">` and `<span data-part="description">` (when it has one).
    */
   renderItem?: (item: SlashItem, state: { index: number; selected: boolean }) => ReactNode
-  /** The text of the empty part. Default `'No results'`. */
+  /** The text of the empty part (a `role="status"` live region). Default `'No results'`. */
   emptyLabel?: ReactNode
+  /** The listbox's accessible name. Default `'Commands'`. */
+  ariaLabel?: string
 }
 
 const joinClass = (...names: (string | undefined)[]) => names.filter(Boolean).join(' ') || undefined
@@ -261,8 +269,8 @@ function DefaultItemContent({ item }: { item: SlashItem }) {
  * `list`, `group`, `item`, `empty`; `classNames.groupLabel` classes the group labels. Hiding the
  * popup part (`parts: { popup: false }`) renders nothing.
  */
-export function SlashMenu({ editor, renderItem, emptyLabel = 'No results', parts, classNames }: SlashMenuProps) {
-  const api = useSlashMenu(editor)
+export function SlashMenu({ editor, renderItem, emptyLabel = 'No results', ariaLabel, parts, classNames }: SlashMenuProps) {
+  const api = useSlashMenu(editor, { ariaLabel })
   const P = resolveParts<Parts>(
     {
       popup: SlashMenuParts.Popup,

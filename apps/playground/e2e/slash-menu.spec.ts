@@ -38,7 +38,8 @@ test('typing / opens the menu with grouped commands; the editor points at the hi
   await openSlash(page)
   await page.keyboard.type('/')
   await expect(popup(page)).toBeVisible()
-  await expect(titles(page).first()).toHaveText('Text')
+  // No Text item: the line is a paragraph already.
+  await expect(titles(page).first()).toHaveText('Quote')
   await expect(popup(page).getByRole('group')).toHaveCount(3)
   await expect(options(page).first()).toHaveAttribute('aria-selected', 'true')
   const id = await options(page).first().getAttribute('id')
@@ -101,6 +102,12 @@ test('ArrowDown and Tab run a list item from the filtered menu; undo restores th
   await page.keyboard.press('Tab')
   await expect(popup(page)).toHaveCount(0)
   expect(await shape(page)).toEqual(['paragraph("Type / below to insert a block.")', 'orderedList(listItem(paragraph("")))'])
+  // One undo step: the list and the deleted /list come back together; undo does not reopen the menu.
+  await page.keyboard.press('ControlOrMeta+z')
+  expect(await shape(page)).toEqual(['paragraph("Type / below to insert a block.")', 'paragraph("/list")'])
+  await expect(popup(page)).toHaveCount(0)
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  expect(await shape(page)).toEqual(['paragraph("Type / below to insert a block.")', 'orderedList(listItem(paragraph("")))'])
   await page.keyboard.type('One')
   await page.keyboard.press('Enter')
   await page.keyboard.type('Two')
@@ -108,9 +115,29 @@ test('ArrowDown and Tab run a list item from the filtered menu; undo restores th
     'paragraph("Type / below to insert a block.")',
     'orderedList(listItem(paragraph("One")), listItem(paragraph("Two")))',
   ])
-  for (let i = 0; i < 10 && (await getText(page)) !== 'Type / below to insert a block.\n/list'; i++)
-    await page.keyboard.press('ControlOrMeta+z')
-  expect(await shape(page)).toEqual(['paragraph("Type / below to insert a block.")', 'paragraph("/list")'])
+})
+
+test('Backspace over the / closes the menu', async ({ page }) => {
+  await openSlash(page)
+  await page.keyboard.type('/')
+  await expect(popup(page)).toBeVisible()
+  await page.keyboard.press('Backspace')
+  await expect(popup(page)).toHaveCount(0)
+  expect(await getText(page)).toBe('Type / below to insert a block.\n')
+})
+
+test('opens in a table cell; not in a code block', async ({ page }) => {
+  await openScenario(page, 'table')
+  // The first header cell's paragraph: table [1], row 0, cell 0, paragraph 0, text 0.
+  await setCaret(page, [1, 0, 0, 0, 0], 0)
+  await page.keyboard.type('/')
+  await expect(popup(page)).toBeVisible()
+  await page.keyboard.press('Escape')
+  await openScenario(page, 'codeBlock')
+  const code = (await getDoc(page)).children.findIndex((b) => b.type === 'codeBlock')
+  await setCaret(page, [code, 0], 0)
+  await page.keyboard.type('/')
+  await expect(popup(page)).toHaveCount(0)
 })
 
 test('clicking an option runs it and keeps the focus in the editor', async ({ page }) => {

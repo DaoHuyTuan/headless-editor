@@ -23,16 +23,19 @@ const plugins = [paragraph, blockquote, ...lists, slashMenu.configure({
 <SlashMenu editor={editor} />
 ```
 
-- The menu opens when the trigger (`trigger`, default `/`) is typed at a line start or after a space, not in the middle of a
-  word nor in a text-only block such as a code block. The text typed after it filters the items (`filter`, default
-  `filterSlashItems`: title or keyword, case-insensitive).
+- The menu opens when the trigger (`trigger`, default `/`) is typed at the start of any line or after a space, not in the
+  middle of a word nor in a text-only block such as a code block. Only typing it opens the menu: a caret put after an
+  existing `/t` (a click, undo / redo) does not, and undo / redo close it. The text typed after it filters the items
+  (`filter`, default `filterSlashItems`: title or keyword, case-insensitive). With several carets it follows the main one.
 - Items: `{ id, title, description?, keywords?, group?, icon?, run(editor, range) }`, as an array or a function of
   `{ editor, query }`. Items of one group are shown together.
 - Keys: ArrowUp / ArrowDown, Enter or Tab runs the highlighted item, Escape closes the menu and keeps the text.
 - Running an item deletes the `/query` text first; the deletion and what `run` dispatches synchronously are one undo step.
+  When `run` returns `false` (or returns nothing and changes nothing, or throws) the text comes back. Return `true` from an
+  item that works asynchronously.
 - `defaultSlashItems(editor)` lists Text, Quote, Code block, Toggle, Divider, the three lists, Table, Image and Button, each
-  only when the editor has its command (looked up by name: this package depends on no other plugin). Divider and Button
-  are listed only when `editor.can()` runs them.
+  only when the editor has its command (looked up by name: this package depends on no other plugin) and `editor.can()`
+  runs it at the caret. Quote and the lists are hidden when the caret is in one already.
 - One popup at a time with the mention (`@`) and tag (`#`) plugins: each finds its trigger with the core's `findTrigger`, which
   needs the trigger at a line start or after whitespace and no whitespace in the query, so two different one-character
   triggers never match at the same caret. Pick triggers that differ.

@@ -171,6 +171,28 @@ describe('SlashMenu', () => {
     expect(t.popup()!.textContent).toBe('Nothing')
   })
 
+  it('ariaLabel names the listbox; the empty part is a live status; the highlighted option is scrolled into view', () => {
+    const scrolled: string[] = []
+    const proto = HTMLElement.prototype as unknown as { scrollIntoView?: (o?: unknown) => void }
+    const original = proto.scrollIntoView
+    proto.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.id)
+    }
+    try {
+      const t = setup({ ariaLabel: 'Insert a block' })
+      t.type('/')
+      expect(t.popup()!.querySelector('[role=listbox]')!.getAttribute('aria-label')).toBe('Insert a block')
+      t.key('ArrowDown')
+      const second = t.popup()!.querySelectorAll('[role=option]')[1]!
+      expect(scrolled[scrolled.length - 1]).toBe(second.id)
+      t.type('zz')
+      const empty = t.popup()!.querySelector('[data-part=empty]')!
+      expect([empty.getAttribute('role'), empty.getAttribute('aria-live')]).toEqual(['status', 'polite'])
+    } finally {
+      proto.scrollIntoView = original
+    }
+  })
+
   it('parts: { popup: false } renders nothing; the plugin still works from the keyboard', () => {
     const t = setup({ parts: { popup: false } })
     t.type('/quo')
