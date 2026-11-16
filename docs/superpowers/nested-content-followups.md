@@ -40,6 +40,32 @@ plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed be
 
 - None beyond the general items here.
 
+## Simple plugins (italic, strike, link, divider, button, tag, slash menu)
+
+Next core branch, before more plugins copy these:
+- **Shared suggestion helper.** mention, tag and slash-menu each carry a copy of the popup state machine (about 65-70%
+  of tag is mention's code). Add a headless `defineSuggestion` in core (state, keys, arbitration so only one popup is
+  open, an Enter policy) and `useSuggestion` + `SuggestionParts` in `@penline/react`; migrate the three plugins.
+- **Non-inclusive marks.** `MarkSpec.inclusive?: boolean` (default true), used by `marksAtPoint`, `insertionMarks`,
+  `updateStored` and `pasteMarks`. The link plugin then drops `keepLinkFromGrowing`; today a link still grows after
+  Mod-b at its end, on plain-text paste, during IME composition and with several carets.
+- **`safeUrl`.** One URL scheme policy helper in core; image, link and button each have a copy.
+- **One undo step for several commands.** `editor.chain()` (one tr, aborted as a whole) and/or `editor.joinHistory(fn)`
+  with a named join target. slash-menu uses a dispatch wrapper and `appendedTo: 'record'`, and restores a failed
+  item's `/query` through undo (a redo right after deletes it again).
+- **Placement.** A block atom inserted as the only child of a table cell leaves the caret outside the cell (no
+  trailing paragraph); `insertDivider` in an empty first list-item paragraph gives `[p(''), divider, p('')]`.
+
+Plugin gaps:
+- code-block: `setCodeBlock` reports it applies in a toggle summary but produces nothing (it checks that the block is
+  a textblock, not that the parent accepts a code block there); use `validAt` / `fits`.
+- link: `data-penline-link` appears in getHTML and clipboard HTML; the preview popover's Edit/Remove are not reached
+  by Tab (portaled) and Escape on them does nothing; Escape in the editor while the preview shows may swallow another
+  popup's Escape.
+- tag: `#foo(1)` creates `foo(1` (a trailing `)` is stripped); `#bug.` still offers "Create bug" next to an item `bug.`.
+- italic/strike: `markInputRule` with mark data is untested; the lookbehind needs Safari 16.4+.
+- slash-menu: main caret only; opens at the start of any line, not only an empty one.
+
 ## Schema and automaton
 
 - A group with the same name as a node type is silently shadowed by the node (`expand` checks `nodes.has` first).
