@@ -369,6 +369,24 @@ importers:
         specifier: ^19.1.0
         version: 19.3.1(react@19.3.1)
 
+  packages/plugins/italic:
+    devDependencies:
+      '@penline/bold':
+        specifier: workspace:*
+        version: link:../bold
+      '@penline/code-block':
+        specifier: workspace:*
+        version: link:../code-block
+      '@penline/core':
+        specifier: workspace:*
+        version: link:../../core
+      '@penline/list':
+        specifier: workspace:*
+        version: link:../list
+      '@penline/paragraph':
+        specifier: workspace:*
+        version: link:../paragraph
+
   packages/plugins/list:
     dependencies:
       zod:
@@ -445,6 +463,24 @@ importers:
       '@penline/core':
         specifier: workspace:*
         version: link:../../core
+
+  packages/plugins/strike:
+    devDependencies:
+      '@penline/bold':
+        specifier: workspace:*
+        version: link:../bold
+      '@penline/code-block':
+        specifier: workspace:*
+        version: link:../code-block
+      '@penline/core':
+        specifier: workspace:*
+        version: link:../../core
+      '@penline/italic':
+        specifier: workspace:*
+        version: link:../italic
+      '@penline/paragraph':
+        specifier: workspace:*
+        version: link:../paragraph
 
   packages/plugins/table:
     devDependencies:
