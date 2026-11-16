@@ -313,6 +313,19 @@ describe('slash menu: keyboard', () => {
 })
 
 describe('slash menu: only a typed trigger opens it', () => {
+  it.each([
+    ['an IME commit (insertCompositionText)', 'insertCompositionText', true],
+    ['a paste (insertFromPaste)', 'insertFromPaste', false],
+  ])('%s of / opens it: %s', (_name, inputType, opens) => {
+    const { items } = recordingItems()
+    const { state, editor } = setup(undefined, { items })
+    const tr = editor.createTransaction()
+    tr.insertText('/')
+    tr.setMeta('origin', 'input').setMeta('inputType', inputType)
+    editor.dispatch(tr)
+    expect(state().open).toBe(opens)
+  })
+
   it('putting the caret after an existing /t does not open the menu, nor capture Enter', () => {
     const { items } = recordingItems()
     const { state, key, editor } = setup(doc(p(txt('see /t'))), { items })
@@ -440,8 +453,25 @@ describe('slash menu: running an item', () => {
 
   it('without history the text is put back too', () => {
     const editor = createTestEditor({
-      plugins: [paragraph, slashMenu.configure({ items: [{ id: 'no', title: 'No', run: () => false }] })],
-      doc: doc(p(txt(''))),
+      plugins: [
+        paragraph,
+        slashMenu.configure({
+          items: [
+            {
+              id: 'no',
+              title: 'No',
+              // Moves the caret to the second line, then gives up: the text goes back where it was.
+              run: (ed) => {
+                const tr = ed.createTransaction()
+                tr.setSelection(sel([1, 0], 1))
+                ed.dispatch(tr)
+                return false
+              },
+            },
+          ],
+        }),
+      ],
+      doc: doc(p(txt('')), p(txt('z'))),
       selection: sel([0, 0], 0),
       history: false,
     })
@@ -452,7 +482,8 @@ describe('slash menu: running an item', () => {
     for (const ch of '/n')
       root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: ch }))
     expect(editor.commands.selectSlashItem()).toBe(true)
-    expect(textOf(editor.state.doc)).toBe('/n')
+    expect(textOf(editor.state.doc)).toBe('/n|z')
+    expect(editor.state.selection).toEqual(sel([0, 0], 2))
   })
 
   it('a filterTransaction veto of the action gets the /query text back', () => {
@@ -608,7 +639,6 @@ describe('defaultSlashItems', () => {
 
   it("only the items that apply in a list item's first paragraph and in a toggle summary", () => {
     const inItem = itemsAt(doc(el('bulletList', el('listItem', p(txt(''))))), sel([0, 0, 0, 0], 0))
-    expect(inItem.every((id) => typeof id === 'string')).toBe(true)
     // Each listed item's command runs there (can()), and every hidden one does not.
     const check = (content: Doc, caret: ReturnType<typeof sel>, listed: string[]) => {
       const editor = createTestEditor({ plugins: all(), doc: content, selection: caret }) as AnyEditor

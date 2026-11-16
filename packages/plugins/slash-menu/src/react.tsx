@@ -215,7 +215,7 @@ export const SlashMenuParts = {
   },
   Empty({ className, children }: SlashMenuPartProps) {
     return (
-      <div data-part="empty" role="status" aria-live="polite" className={className}>
+      <div data-part="empty" className={className}>
         {children}
       </div>
     )
@@ -239,7 +239,7 @@ export interface SlashMenuProps extends ViewCustomization<Parts> {
    * `<span data-part="title">` and `<span data-part="description">` (when it has one).
    */
   renderItem?: (item: SlashItem, state: { index: number; selected: boolean }) => ReactNode
-  /** The text of the empty part (a `role="status"` live region). Default `'No results'`. */
+  /** The text of the empty part, also announced by the live region. Default `'No results'`. */
   emptyLabel?: ReactNode
   /** The listbox's accessible name. Default `'Commands'`. */
   ariaLabel?: string
@@ -267,7 +267,8 @@ function DefaultItemContent({ item }: { item: SlashItem }) {
  * `data-part` on the group label (`group-label`), the item content (`icon`, `title`, `description`)
  * and the empty message (`empty`). `parts` / `classNames` keys: `popup` (`classNames.root` too),
  * `list`, `group`, `item`, `empty`; `classNames.groupLabel` classes the group labels. Hiding the
- * popup part (`parts: { popup: false }`) renders nothing.
+ * popup part (`parts: { popup: false }`) renders nothing. A visually hidden, always-mounted live
+ * region (`data-penline-slash-menu-status`, `role="status"`) announces `emptyLabel` when nothing matches.
  */
 export function SlashMenu({ editor, renderItem, emptyLabel = 'No results', ariaLabel, parts, classNames }: SlashMenuProps) {
   const api = useSlashMenu(editor, { ariaLabel })
@@ -305,8 +306,26 @@ export function SlashMenu({ editor, renderItem, emptyLabel = 'No results', ariaL
           </P.list>
         )
   return (
-    <P.popup value={api} className={joinClass(classNames?.root, classNames?.popup)}>
-      {body}
-    </P.popup>
+    <>
+      <P.popup value={api} className={joinClass(classNames?.root, classNames?.popup)}>
+        {body}
+      </P.popup>
+      {/* Always mounted, so screen readers announce "No results" when it appears in it. */}
+      <div data-penline-slash-menu-status="" role="status" aria-live="polite" style={VISUALLY_HIDDEN}>
+        {api.open && api.items.length === 0 ? emptyLabel : null}
+      </div>
+    </>
   )
 }
+
+const VISUALLY_HIDDEN = {
+  position: 'absolute',
+  width: 1,
+  height: 1,
+  margin: -1,
+  padding: 0,
+  overflow: 'hidden',
+  clip: 'rect(0 0 0 0)',
+  whiteSpace: 'nowrap',
+  border: 0,
+} as const

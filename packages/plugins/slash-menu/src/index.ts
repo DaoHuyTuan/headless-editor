@@ -51,10 +51,11 @@ export interface SlashItem {
    * synchronously from here joins the undo step of that deletion, so one undo restores the text and
    * whatever the item changed. Work done later (after a file picker, a fetch) is its own step.
    *
-   * Return `false` when the item could not apply: the `/query` text is then restored (through
-   * `undo` when history is on, so a redo deletes it again). Returning nothing does the same when the
-   * item changed nothing. Return `true` to keep the deletion although nothing changed yet (an item
-   * that works asynchronously). A throw is reported and handled like `false`.
+   * Return `false` when the item could not apply. The `/query` text is restored (through `undo` when
+   * history is on, so a redo deletes it again) when the item returned `false`, threw (reported) or
+   * returned nothing, and only while the doc is still the one the deletion left: an item that changed
+   * the doc keeps its changes, and the deletion, whatever it returns. Return `true` to keep the
+   * deletion although nothing changed yet (an item that works asynchronously).
    */
   run: (editor: AnyEditor, range: Range) => boolean | void
 }
@@ -359,14 +360,17 @@ function joiningHistory<T>(editor: Editor, fn: () => T): T | 'threw' {
 
 /**
  * Puts the deleted trigger text back: through `undo` when history is on (the deletion is the step on
- * top, since the item changed nothing), else by inserting `text` at the caret outside history.
+ * top, since the item changed nothing), else by inserting `text` at `caret` (where the deletion left
+ * it) outside history.
  */
-function restoreTrigger(editor: Editor, text: string): void {
+function restoreTrigger(editor: Editor, text: string, caret: Point): void {
   const undo = (editor.commands as unknown as LooseCommands).undo
   if (typeof undo === 'function' && undo()) return
   const tr = editor.createTransaction()
   tr.meta.origin = 'plugin'
   tr.meta.addToHistory = false
+  // At the caret the deletion left (the doc is still that one), whatever the item did to the selection.
+  tr.setSelection(single({ anchor: caret, focus: caret }))
   tr.insertText(text)
   if (tr.rejected === null && tr.docChanged) editor.dispatch(tr)
 }
@@ -383,16 +387,27 @@ function runItem(ctx: Ctx, item: SlashItem, text: string): void {
   const caret = mainRange(sel).focus
   const after = editor.state.doc
   const result = joiningHistory(editor, () => item.run(editor as AnyEditor, { start: caret, end: caret }))
-  if (result !== true && editor.state.doc === after && !runtimeOf(editor).destroyed) restoreTrigger(editor, text)
+  if (result !== true && editor.state.doc === after && !runtimeOf(editor).destroyed) restoreTrigger(editor, text, caret)
 }
 
 /**
- * Whether `tr` typed the trigger just now: typed text (an `insertText` input) leaving the caret right
+ * Whether `tr` typed the trigger just now: typed text (an `insert*` input other than `insertFrom*`:
+ * `insertText`, an IME's `insertCompositionText`) leaving the caret right
  * after a trigger, with an empty query. Only that opens the menu: the caret put after an existing
  * `/t` (a click, undo / redo, a paste) never does.
  */
-const typedTrigger = (tr: Transaction | null, query: string) =>
-  tr !== null && tr.meta.origin === 'input' && tr.meta.inputType === 'insertText' && query === ''
+const typedTrigger = (tr: Transaction | null, query: string) => {
+  const type = tr?.meta.inputType
+  // Typed text and IME commits (`insertCompositionText`, e.g. Android keyboards); not paste or drop.
+  return (
+    tr !== null &&
+    tr.meta.origin === 'input' &&
+    typeof type === 'string' &&
+    type.startsWith('insert') &&
+    !type.startsWith('insertFrom') &&
+    query === ''
+  )
+}
 
 function refresh(ctx: Ctx, rt: Runtime, tr: Transaction | null): void {
   if (rt.destroyed) return
@@ -427,8 +442,8 @@ function closeQuietly(ctx: Ctx): void {
  * Slash menu: typing the trigger (default `/`) at the start of any line (an empty textblock, or the
  * start of one, in any container) or after whitespace opens a command menu (plugin state, see
  * `SlashMenuState`); `/` in the middle of a word does not, nor does any trigger in a text-only block
- * such as a code block, nor without a mounted view. Only typing the trigger opens it (typed text, an
- * `insertText` input): putting the caret after an existing `/t` (a click, undo / redo, a paste) does
+ * such as a code block, nor without a mounted view. Only typing the trigger opens it (typed text or an
+ * IME commit: `insertText`, `insertCompositionText`): putting the caret after an existing `/t` (a click, undo / redo, a paste) does
  * not. The query (the text typed after the trigger, no spaces) filters the items (`filter`).
  *
  * Keys while open: ArrowDown / ArrowUp move the highlight (wrapping), Enter and Tab run the

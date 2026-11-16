@@ -185,9 +185,12 @@ describe('SlashMenu', () => {
       t.key('ArrowDown')
       const second = t.popup()!.querySelectorAll('[role=option]')[1]!
       expect(scrolled[scrolled.length - 1]).toBe(second.id)
+      // The live region is mounted before anything is empty, so its later text is announced.
+      const status = document.querySelector('[data-penline-slash-menu-status]')!
+      expect([status.getAttribute('role'), status.getAttribute('aria-live'), status.textContent]).toEqual(['status', 'polite', ''])
       t.type('zz')
-      const empty = t.popup()!.querySelector('[data-part=empty]')!
-      expect([empty.getAttribute('role'), empty.getAttribute('aria-live')]).toEqual(['status', 'polite'])
+      expect(document.querySelector('[data-penline-slash-menu-status]')).toBe(status)
+      expect(status.textContent).toBe('No results')
     } finally {
       proto.scrollIntoView = original
     }

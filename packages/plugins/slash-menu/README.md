@@ -31,8 +31,8 @@ const plugins = [paragraph, blockquote, ...lists, slashMenu.configure({
   `{ editor, query }`. Items of one group are shown together.
 - Keys: ArrowUp / ArrowDown, Enter or Tab runs the highlighted item, Escape closes the menu and keeps the text.
 - Running an item deletes the `/query` text first; the deletion and what `run` dispatches synchronously are one undo step.
-  When `run` returns `false` (or returns nothing and changes nothing, or throws) the text comes back. Return `true` from an
-  item that works asynchronously.
+  When `run` returns `false`, throws or returns nothing, the text comes back, but only while the doc is still the one the
+  deletion left: an item that changed the doc keeps its changes. Return `true` from an item that works asynchronously.
 - `defaultSlashItems(editor)` lists Text, Quote, Code block, Toggle, Divider, the three lists, Table, Image and Button, each
   only when the editor has its command (looked up by name: this package depends on no other plugin) and `editor.can()`
   runs it at the caret. Quote and the lists are hidden when the caret is in one already.
