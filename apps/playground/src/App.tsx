@@ -38,7 +38,7 @@ const slashMenuClassNames = {
   item: 'flex cursor-pointer items-baseline gap-2 px-2.5 py-0.5 data-[selected]:bg-blue-600 data-[selected]:text-white',
   empty: 'px-2.5 py-0.5 text-neutral-500',
 }
-const mentionClassNames ={ root: 'rounded-sm bg-blue-100 px-0.5 text-blue-800' }
+const mentionClassNames = { root: 'rounded-sm bg-blue-100 px-0.5 text-blue-800' }
 
 /** Module-level for a stable identity (see `nodeViews`). */
 function PlaygroundMentionView(props: MentionViewProps) {

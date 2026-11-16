@@ -10,6 +10,7 @@ import {
   type Editor,
   type ElementNode,
   type Node,
+  type Transaction,
 } from '@penline/core'
 import { createTestEditor, doc, el, sel, stripIds, txt } from '@penline/core/testing'
 import { blockquote } from '@penline/blockquote'
@@ -47,7 +48,10 @@ afterEach(() => {
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
 
-/** Items whose `run` records its calls (and, for `quote`, wraps in a blockquote). */
+/**
+ * Items whose `run` records its calls and returns true (applied, so the deletion stays), and, for
+ * `quote`, wraps in a blockquote.
+ */
 function recordingItems() {
   const calls: { id: string; caret: unknown; text: string }[] = []
   const item = (id: string, title: string, extra: Partial<SlashItem> = {}): SlashItem => ({
@@ -55,6 +59,7 @@ function recordingItems() {
     title,
     run: (editor, range) => {
       calls.push({ id, caret: range, text: textOf(editor.state.doc) })
+      return true
     },
     ...extra,
   })
@@ -281,7 +286,7 @@ describe('slash menu: keyboard', () => {
     expect(calls.map((c) => c.id)).toEqual(['quote'])
   })
 
-  it('a blur closes the menu without dismissing the trigger; unmount closes it too', () => {
+  it('a blur closes the menu; typing on does not reopen it, a new trigger does; unmount closes it too', () => {
     const { items } = recordingItems()
     const { state, type, editor, root } = setup(undefined, { items })
     type('/q')
@@ -289,9 +294,80 @@ describe('slash menu: keyboard', () => {
     expect(state().open).toBe(false)
     editor.view!.focus()
     type('u')
-    expect(state()).toMatchObject({ open: true, query: 'qu' })
+    expect(state().open).toBe(false)
+    type(' /')
+    expect(state()).toMatchObject({ open: true, query: '' })
     editor.unmount()
     expect(state().open).toBe(false)
+  })
+
+  it('Backspace over the trigger closes the menu; typing it again reopens it', () => {
+    const { items } = recordingItems()
+    const { state, type, root } = setup(undefined, { items })
+    type('/')
+    root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'deleteContentBackward' }))
+    expect(state().open).toBe(false)
+    type('/')
+    expect(state().open).toBe(true)
+  })
+})
+
+describe('slash menu: only a typed trigger opens it', () => {
+  it('putting the caret after an existing /t does not open the menu, nor capture Enter', () => {
+    const { items } = recordingItems()
+    const { state, key, editor } = setup(doc(p(txt('see /t'))), { items })
+    const tr = editor.createTransaction()
+    tr.setSelection(sel([0, 0], 6))
+    editor.dispatch(tr)
+    expect(state().open).toBe(false)
+    expect(key('Enter').defaultPrevented).toBe(false)
+  })
+
+  it('undo back to /quo and redo do not reopen it', () => {
+    const { items } = recordingItems()
+    const { state, type, key, commands, editor } = setup(undefined, { items })
+    type('/quo')
+    key('Enter')
+    commands.undo!()
+    expect(textOf(editor.state.doc)).toBe('/quo')
+    expect(state().open).toBe(false)
+    commands.undo!()
+    commands.redo!()
+    expect(textOf(editor.state.doc)).toBe('/quo')
+    expect(state().open).toBe(false)
+  })
+
+  it('an undo while open closes it', () => {
+    const { items } = recordingItems()
+    const { state, type, commands, editor } = setup(doc(p(txt('ab'))), { items }, [], sel([0, 0], 2))
+    type(' /q')
+    expect(state().open).toBe(true)
+    // Undo keeps the text when it was not typed in the same step: insert a separate step first.
+    // A raw op: the selection maps through it, the caret stays at the trigger.
+    const tr = editor.createTransaction()
+    tr.apply({ type: 'insert_text', path: [0, 0], offset: 0, text: 'x' })
+    editor.dispatch(tr)
+    expect(textOf(editor.state.doc)).toBe('xab /q')
+    expect(state().open).toBe(true)
+    commands.undo!()
+    expect(textOf(editor.state.doc)).toBe('ab /q')
+    expect(state().open).toBe(false)
+  })
+
+  it('opens in a table cell and in a list item', () => {
+    const { items } = recordingItems()
+    const cell = setup(
+      doc(el('table', el('tableRow', el('tableCell', p(txt('')))))),
+      { items },
+      tablePlugins as unknown as AnyPlugin[],
+      sel([0, 0, 0, 0, 0], 0),
+    )
+    cell.type('/')
+    expect(cell.state()).toMatchObject({ open: true, range: { start: { path: [0, 0, 0, 0, 0], offset: 0 } } })
+    document.body.replaceChildren()
+    const item = setup(doc(el('bulletList', el('listItem', p(txt('a '))))), { items }, [], sel([0, 0, 0, 0], 2))
+    item.type('/')
+    expect(item.state().open).toBe(true)
   })
 })
 
@@ -329,7 +405,7 @@ describe('slash menu: running an item', () => {
     expect(calls.map((c) => c.id)).toEqual(['bullet'])
   })
 
-  it('a throwing run is reported; the /query text stays deleted', () => {
+  it('a throwing run is reported and gets the /query text back', () => {
     const items: SlashItem[] = [
       {
         id: 'bad',
@@ -339,12 +415,86 @@ describe('slash menu: running an item', () => {
         },
       },
     ]
-    const { type, key, editor } = setup(undefined, { items })
+    const { type, key, editor, state } = setup(undefined, { items })
     type('/b')
     key('Enter')
-    expect(textOf(editor.state.doc)).toBe('')
+    expect(textOf(editor.state.doc)).toBe('/b')
+    expect(editor.state.selection).toEqual(sel([0, 0], 2))
+    expect(state().open).toBe(false)
     expect(errors.mock.calls.length).toBe(1)
     errors.mockClear()
+  })
+
+  it.each([
+    ['returns false', () => false],
+    ['returns nothing and changes nothing', () => undefined],
+  ])('an item that %s gets the /query text back; one undo then removes the typing', (_name, run) => {
+    const { type, key, editor, commands } = setup(undefined, { items: [{ id: 'no', title: 'No', run }] })
+    type('/n')
+    key('Enter')
+    expect(stripIds(editor.state.doc)).toEqual(stripIds(doc(p(txt('/n')))))
+    expect(editor.state.selection).toEqual(sel([0, 0], 2))
+    commands.undo!()
+    expect(stripIds(editor.state.doc)).toEqual(stripIds(doc(p(txt('')))))
+  })
+
+  it('without history the text is put back too', () => {
+    const editor = createTestEditor({
+      plugins: [paragraph, slashMenu.configure({ items: [{ id: 'no', title: 'No', run: () => false }] })],
+      doc: doc(p(txt(''))),
+      selection: sel([0, 0], 0),
+      history: false,
+    })
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    editor.mount(root)
+    editor.view!.focus()
+    for (const ch of '/n')
+      root.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertText', data: ch }))
+    expect(editor.commands.selectSlashItem()).toBe(true)
+    expect(textOf(editor.state.doc)).toBe('/n')
+  })
+
+  it('a filterTransaction veto of the action gets the /query text back', () => {
+    const veto = definePlugin({
+      name: 'noQuotes',
+      filterTransaction: (tr) => !tr.doc.children.some((b) => b.type === 'blockquote'),
+    })
+    const quote: SlashItem = {
+      id: 'quote',
+      title: 'Quote',
+      run: (editor) => (editor as unknown as Editor<readonly [typeof blockquote]>).commands.toggleBlockquote(),
+    }
+    const { type, key, editor } = setup(undefined, { items: [quote] }, [veto])
+    type('/q')
+    key('Enter')
+    expect(stripIds(editor.state.doc)).toEqual(stripIds(doc(p(txt('/q')))))
+  })
+
+  it('a dispatch kept by an item past its run records its own step', () => {
+    let kept: ((tr: Transaction) => void) | null = null
+    const items: SlashItem[] = [
+      {
+        id: 'keep',
+        title: 'Keep',
+        run: (editor) => {
+          kept = editor.dispatch
+          return true
+        },
+      },
+    ]
+    const { type, key, editor, commands } = setup(undefined, { items })
+    type('/k')
+    key('Enter')
+    expect(textOf(editor.state.doc)).toBe('')
+    const tr = editor.createTransaction()
+    tr.insertText('X')
+    kept!(tr)
+    expect(textOf(editor.state.doc)).toBe('X')
+    commands.undo!()
+    expect(textOf(editor.state.doc)).toBe('')
+    commands.undo!()
+    expect(textOf(editor.state.doc)).toBe('/k')
   })
 
   it('a later tr (after run returns) is its own undo step', async () => {
@@ -354,6 +504,7 @@ describe('slash menu: running an item', () => {
         title: 'Later',
         run: (editor) => {
           queueMicrotask(() => (editor as AnyEditor).commands.insertText('X'))
+          return true
         },
       },
     ]
@@ -407,51 +558,83 @@ describe('defaultSlashItems', () => {
     name: 'button',
     commands: () => ({ insertButton: (): Command => () => false }),
   })
+  const heading = definePlugin({ name: 'heading', node: { kind: 'block', content: 'inline' } })
+  const all = (): AnyPlugin[] => [
+    paragraph,
+    heading,
+    blockquote,
+    codeBlock,
+    ...lists,
+    ...togglePlugins,
+    ...tablePlugins,
+    image.configure({ upload: async () => 'https://x/y.png' }),
+    divider,
+    button,
+  ]
+  const itemsAt = (content: Doc, caret: ReturnType<typeof sel>, plugins = all()) =>
+    ids(defaultSlashItems(createTestEditor({ plugins, doc: content, selection: caret }) as AnyEditor))
 
   it('builds items only for the commands the editor has', () => {
-    const editor = createTestEditor({ plugins: [paragraph, blockquote], doc: doc(p(txt(''))), selection: sel([0, 0], 0) })
-    expect(ids(defaultSlashItems(editor))).toEqual(['paragraph', 'blockquote'])
+    expect(itemsAt(doc(p(txt(''))), sel([0, 0], 0), [paragraph, blockquote])).toEqual(['blockquote'])
   })
 
-  it('with every plugin: each item, grouped, with titles', () => {
-    const editor = createTestEditor({
-      plugins: [paragraph, blockquote, codeBlock, ...lists, ...togglePlugins, ...tablePlugins, image.configure({ upload: async () => 'https://x/y.png' }), divider, button],
-      doc: doc(p(txt(''))),
-      selection: sel([0, 0], 0),
-    })
-    const items = defaultSlashItems(editor)
-    // `button`'s command exists but `can()` says no: no item.
-    expect(ids(items)).toEqual([
-      'paragraph',
-      'blockquote',
-      'codeBlock',
-      'toggle',
-      'divider',
-      'bulletList',
-      'orderedList',
-      'taskList',
-      'table',
-      'image',
-    ])
+  it('with every plugin, in a paragraph: each item that applies, grouped', () => {
+    const editor = createTestEditor({ plugins: all(), doc: doc(p(txt(''))), selection: sel([0, 0], 0) })
+    const items = defaultSlashItems(editor as AnyEditor)
+    // No Text (the block is one already: `setBlockType` cannot apply); `button`'s command exists but
+    // `can()` says no.
+    expect(ids(items)).toEqual(['blockquote', 'codeBlock', 'toggle', 'divider', 'bulletList', 'orderedList', 'taskList', 'table', 'image'])
     for (const item of items) {
       expect(typeof item.title).toBe('string')
       expect(typeof item.group).toBe('string')
     }
   })
 
-  it('without an upload option there is no image item', () => {
-    const editor = createTestEditor({ plugins: [paragraph, image], doc: doc(p(txt(''))), selection: sel([0, 0], 0) })
-    expect(ids(defaultSlashItems(editor))).toEqual(['paragraph'])
+  it('Text is offered in a block of another type', () => {
+    expect(itemsAt(doc(el('heading', txt(''))), sel([0, 0], 0))[0]).toBe('paragraph')
   })
 
-  /** Runs default item `id` through the menu: types `/` + query, then selects it. */
+  it('without an upload option there is no image item', () => {
+    const plugins = [paragraph, blockquote, image]
+    expect(itemsAt(doc(p(txt(''))), sel([0, 0], 0), plugins)).toEqual(['blockquote'])
+  })
+
+  it('no Quote inside a quote; no Bulleted list inside a bullet list (other lists stay)', () => {
+    expect(itemsAt(doc(el('blockquote', p(txt('')))), sel([0, 0, 0], 0))).not.toContain('blockquote')
+    const inList = itemsAt(doc(el('bulletList', el('listItem', p(txt(''))))), sel([0, 0, 0, 0], 0))
+    expect(inList).not.toContain('bulletList')
+    expect(inList).toContain('orderedList')
+  })
+
+  it("only the items that apply in a list item's first paragraph and in a toggle summary", () => {
+    const inItem = itemsAt(doc(el('bulletList', el('listItem', p(txt(''))))), sel([0, 0, 0, 0], 0))
+    expect(inItem.every((id) => typeof id === 'string')).toBe(true)
+    // Each listed item's command runs there (can()), and every hidden one does not.
+    const check = (content: Doc, caret: ReturnType<typeof sel>, listed: string[]) => {
+      const editor = createTestEditor({ plugins: all(), doc: content, selection: caret }) as AnyEditor
+      const can = editor.can() as unknown as Record<string, (...a: unknown[]) => boolean>
+      const quoteOk = can.toggleBlockquote!()
+      expect(listed.includes('blockquote')).toBe(quoteOk && !editor.isActive('blockquote'))
+      expect(listed.includes('codeBlock')).toBe(can.setCodeBlock!())
+    }
+    check(doc(el('bulletList', el('listItem', p(txt(''))))), sel([0, 0, 0, 0], 0), inItem)
+    const summaryDoc = doc(el('toggle', el('toggleSummary', txt('')), el('toggleBody', p(txt('')))))
+    const inSummary = itemsAt(summaryDoc, sel([0, 0, 0], 0))
+    check(summaryDoc, sel([0, 0, 0], 0), inSummary)
+    // A summary holds inline content: no quote and no list there (the code block plugin's own
+    // command does apply in a summary, so `can()` lists it).
+    for (const id of ['blockquote', 'bulletList', 'orderedList', 'taskList']) expect(inSummary).not.toContain(id)
+  })
+
+  /** Runs default item `id` through the menu: types `/` + query, then selects it. Returns the menu's ids too. */
   function runDefault(plugins: AnyPlugin[], id: string, query = '') {
     const t = setup(undefined, { items: ({ editor }) => defaultSlashItems(editor) }, plugins)
     t.type(`/${query}`)
-    const index = t.state().items.findIndex((i) => i.id === id)
+    const listed = ids(t.state().items)
+    const index = listed.indexOf(id)
     expect(index).toBeGreaterThanOrEqual(0)
     expect(t.commands.selectSlashItem!(index)).toBe(true)
-    return t
+    return { ...t, listed }
   }
 
   it.each([
@@ -467,25 +650,31 @@ describe('defaultSlashItems', () => {
     expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(p(txt('/')))))
   })
 
-  it('table inserts a 3×3 table with a header row', () => {
+  it('table inserts a 3×3 table with a header row; one undo restores /tab', () => {
     const t = runDefault(tablePlugins as unknown as AnyPlugin[], 'table', 'tab')
     const table = t.editor.getJSON().children.find((b) => b.type === 'table') as ElementNode
     expect(table.children).toHaveLength(3)
     expect((table.children![0] as ElementNode).children!.map((c) => (c as ElementNode).type)).toEqual(['tableHeader', 'tableHeader', 'tableHeader'])
     expect(textOf(t.editor.state.doc)).not.toContain('/')
+    t.commands.undo!()
+    expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(p(txt('/tab')))))
   })
 
-  it('toggle wraps the emptied paragraph in a toggle', () => {
+  it('toggle wraps the emptied paragraph in a toggle; one undo restores /tog', () => {
     const t = runDefault(togglePlugins as unknown as AnyPlugin[], 'toggle', 'tog')
     expect(t.editor.state.doc.children.map((b) => b.type)).toEqual(['toggle'])
     // An empty summary and an empty body paragraph.
     expect(textOf(t.editor.state.doc)).toBe('|')
+    t.commands.undo!()
+    expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(p(txt('/tog')))))
   })
 
   it('divider and button are referenced by name, guarded by can()', () => {
-    const t = runDefault([divider, button], 'divider', 'div')
+    const t = runDefault([divider, button], 'divider')
+    // `insertButton` exists but cannot apply: not listed.
+    expect(t.listed).toContain('divider')
+    expect(t.listed).not.toContain('button')
     expect(t.editor.state.doc.children.map((b) => b.type)).toContain('divider')
-    expect(t.state().items).toEqual([])
   })
 })
 
