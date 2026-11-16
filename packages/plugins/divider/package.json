@@ -45,7 +45,11 @@
     "@penline/core": "workspace:^"
   },
   "devDependencies": {
+    "@penline/blockquote": "workspace:*",
     "@penline/core": "workspace:*",
+    "@penline/list": "workspace:*",
+    "@penline/table": "workspace:*",
+    "@penline/toggle": "workspace:*",
     "@penline/paragraph": "workspace:*"
   }
 }

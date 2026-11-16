@@ -26,9 +26,8 @@ editor.commands.insertButton({ label: 'Sign up', href: 'https://example.com', va
 
 ## HTML
 
-- Output: `<a data-penline-button role="button" href data-variant>label</a>` with an href, else `<button data-penline-button type="button" data-variant>label</button>`. `HTMLAttributes` is merged first.
+- Output: always `<a data-penline-button role="button" href? tabindex? data-variant?>label</a>`: `href` only when safe, `tabindex="0"` without one, `data-variant` only for `secondary` (primary is the default). `HTMLAttributes` is merged first.
 - Input (the rule): an `<a role="button">`, or any `<a>` carrying `data-penline-button`. The label is the whitespace-collapsed text (empty: the node is dropped); an unsafe href is dropped and the button kept; `data-variant` is read when valid. Plain links and plain buttons are not buttons.
-- Known limit: the core HTML parser skips `<button>` elements (form controls), so a hrefless button survives a copy between penline editors (the clipboard JSON flavor) but not a trip through HTML. Give it an `<a role="button">` without `href` to round-trip.
 
 ## React view
 

@@ -52,7 +52,9 @@ export const divider = definePlugin({
         const rest = getNode(tr.doc, path) as ElementNode
         if (!(rest.children ?? []).every((c) => !isElement(c) && c.text === '')) return false
         tr.insertBlockNode({ id: createId(), type: ctx.name, data: {} })
-        return tr.rejected === null
+        // Where the paragraph cannot go (the first one of a list item, which must start with a paragraph)
+        // it stays and the divider lands beside it: the rule is then a no-op and the text stays as typed.
+        return tr.rejected === null && (getNode(tr.doc, path) as ElementNode).type === ctx.name
       },
     },
   ],

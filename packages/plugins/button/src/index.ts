@@ -5,12 +5,13 @@
  * https, mailto, tel, relative); an empty `href` means none (the schema drops it, which is how
  * `updateButton({ href: '' })` clears it). `variant` is `'primary'` (the default) or `'secondary'`.
  *
- * HTML output: `<a data-penline-button role="button" href data-variant>label</a>` with an href, else
- * `<button data-penline-button type="button" data-variant>label</button>`; `options.HTMLAttributes` is
- * merged first, so the data-driven attributes always win.
+ * HTML output: always `<a data-penline-button role="button" href? tabindex? data-variant?>label</a>`: `href`
+ * only when safe, `tabindex="0"` without one, `data-variant` only for `secondary` (primary is the default).
+ * `options.HTMLAttributes` is merged first, so the data-driven attributes always win. It is an `<a>`, never a
+ * `<button>`, because the core HTML parser skips `<button>` elements (the React view's real `<button>` for a
+ * hrefless button is not HTML output).
  *
- * HTML input (the stable rule): an `<a>` with `role="button"`, or any `<a>` / `<button>` carrying
- * `data-penline-button`. The label is the whitespace-collapsed text (an empty label drops the node),
+ * HTML input (the stable rule): an `<a>` with `role="button"`, or any `<a>` carrying `data-penline-button`. The label is the whitespace-collapsed text (an empty label drops the node),
  * an unsafe href is dropped (the button stays), `data-variant` is read when valid. Plain links and
  * plain `<button>`s are not buttons.
  *
@@ -119,15 +120,22 @@ export const button = definePlugin({
       priority: 60,
       getData: (el) => (el.getAttribute('role') === 'button' || el.hasAttribute('data-penline-button') ? readData(el) : false),
     },
-    { tag: 'button', priority: 60, getData: (el) => (el.hasAttribute('data-penline-button') ? readData(el) : false) },
   ],
+  // Always an <a>: the core HTML parser skips <button> elements, so an <a role="button"> is what round-trips.
   renderHTML: (n, { options }) => {
     const { label, href, variant } = n.data
     const safe = typeof href === 'string' ? safeHref(href) : null
-    const common = { 'data-penline-button': '', 'data-variant': isVariant(variant) ? variant : 'primary' }
-    const text = typeof label === 'string' ? label : ''
-    return safe !== null
-      ? ['a', mergeAttrs(options.HTMLAttributes, { 'data-penline-button': '', role: 'button', href: safe, 'data-variant': common['data-variant'] }), text]
-      : ['button', mergeAttrs(options.HTMLAttributes, { ...common, type: 'button' }), text]
+    return [
+      'a',
+      mergeAttrs(options.HTMLAttributes, {
+        'data-penline-button': '',
+        role: 'button',
+        href: safe ?? undefined,
+        tabindex: safe === null ? '0' : undefined,
+        // The default (primary) is left out; parsing gives it back.
+        'data-variant': variant === 'secondary' ? 'secondary' : undefined,
+      }),
+      typeof label === 'string' ? label : '',
+    ]
   },
 })

@@ -135,6 +135,9 @@ export function useButton(props: ButtonProps): ButtonApi {
   const { label, href, variant } = props.node.data
   const { updateData, options } = props
   const data = props.node.data as ButtonData
+  const labelProps = useDraft(label, 'Button label', (next) => updateData({ label: next }))
+  // An empty href clears it (the schema drops it); an unsafe one is refused and reverted.
+  const hrefProps = useDraft(href ?? '', 'Button link', (next) => updateData({ href: next.trim() }))
   return {
     label,
     href: href !== undefined ? (safeHref(href) ?? undefined) : undefined,
@@ -144,9 +147,8 @@ export function useButton(props: ButtonProps): ButtonApi {
       e.preventDefault()
       options.onAction?.(data)
     },
-    labelProps: useDraft(label, 'Button label', (next) => updateData({ label: next })),
-    // An empty href clears it (the schema drops it); an unsafe one is refused and reverted.
-    hrefProps: useDraft(href ?? '', 'Button link', (next) => updateData({ href: next.trim() })),
+    labelProps,
+    hrefProps,
     variantProps: {
       'data-editor-ignore': '',
       'aria-label': 'Button style',
@@ -199,11 +201,11 @@ export const Button = {
   Button({ className }: ButtonPartProps) {
     const { label, href, variant, onClick } = useButtonContext()
     return href !== undefined ? (
-      <a data-penline-button="" role="button" href={href} data-variant={variant} className={className} onClick={onClick} draggable={false}>
+      <a data-penline-button="" role="button" href={href} data-variant={variant} className={className} onClick={onClick} onAuxClick={onClick} draggable={false}>
         {label}
       </a>
     ) : (
-      <button data-penline-button="" type="button" data-variant={variant} className={className} onClick={onClick} draggable={false}>
+      <button data-penline-button="" type="button" data-variant={variant} className={className} onClick={onClick} onAuxClick={onClick} draggable={false}>
         {label}
       </button>
     )

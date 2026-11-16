@@ -172,6 +172,13 @@ describe('ButtonView', () => {
     expect(onAction).toHaveBeenCalledWith({ label: 'Go', href: 'https://x.test/a' })
   })
 
+  it('a middle click (auxclick) never navigates either', () => {
+    const t = setup()
+    const ev = new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })
+    t.control().dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+  })
+
   it('a click without onAction never navigates either', () => {
     const none = setup()
     const ev2 = new MouseEvent('click', { bubbles: true, cancelable: true })

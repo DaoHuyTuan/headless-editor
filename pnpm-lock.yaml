@@ -361,12 +361,24 @@ importers:
 
   packages/plugins/divider:
     devDependencies:
+      '@penline/blockquote':
+        specifier: workspace:*
+        version: link:../blockquote
       '@penline/core':
         specifier: workspace:*
         version: link:../../core
+      '@penline/list':
+        specifier: workspace:*
+        version: link:../list
       '@penline/paragraph':
         specifier: workspace:*
         version: link:../paragraph
+      '@penline/table':
+        specifier: workspace:*
+        version: link:../table
+      '@penline/toggle':
+        specifier: workspace:*
+        version: link:../toggle
 
   packages/plugins/font-size:
     dependencies:

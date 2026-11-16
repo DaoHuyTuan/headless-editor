@@ -62,13 +62,13 @@ describe('data schema', () => {
 })
 
 describe('HTML', () => {
-  it('renders both forms with data-variant (default primary)', () => {
+  it('always renders an <a role=button>: href when safe, tabindex without, data-variant only for secondary', () => {
     const withHref = createTestEditor({ plugins: [paragraph, button], doc: doc(p('x'), btn({ label: 'Go', href: 'https://x.test', variant: 'secondary' })) })
     expect(withHref.getHTML()).toBe(
       '<p>x</p><a data-penline-button="" role="button" href="https://x.test" data-variant="secondary">Go</a>',
     )
     const without = createTestEditor({ plugins: [paragraph, button], doc: doc(p('x'), btn({ label: 'Go' })) })
-    expect(without.getHTML()).toBe('<p>x</p><button data-penline-button="" data-variant="primary" type="button">Go</button>')
+    expect(without.getHTML()).toBe('<p>x</p><a data-penline-button="" role="button" tabindex="0">Go</a>')
   })
 
   it('merges HTMLAttributes first: data-driven attributes win', () => {
@@ -85,7 +85,7 @@ describe('HTML', () => {
     // An unvalidated doc handed straight to the serializer.
     const raw = doc(btn({ label: 'Go', href: 'javascript:alert(1)' }))
     expect(serializeHTML(raw, ed.registry, (name) => ed.getPluginOptions(name))).toBe(
-      '<button data-penline-button="" data-variant="primary" type="button">Go</button>',
+      '<a data-penline-button="" role="button" tabindex="0">Go</a>',
     )
   })
 
@@ -94,11 +94,31 @@ describe('HTML', () => {
     expect(buttons(ed.state.doc as Doc)[0]!.data).toEqual({ label: 'Go', href: 'https://x.test', variant: 'secondary' })
   })
 
-  it('parses its own output with an href', () => {
-    const src = doc(p('x'), btn({ label: 'Go', href: 'https://x.test', variant: 'secondary' }))
-    const ed = createTestEditor({ plugins: [paragraph, button], doc: src })
+  it.each([
+    { label: 'Go', href: 'https://x.test', variant: 'secondary' },
+    { label: 'Go', href: 'https://x.test' },
+    { label: 'Stay', variant: 'secondary' },
+    { label: 'Stay' },
+  ])('round-trips %j through getHTML and content', (data) => {
+    const ed = createTestEditor({ plugins: [paragraph, button], doc: doc(p('x'), btn(data)) })
     const back = parse(ed.getHTML())
-    expect(buttons(back.state.doc as Doc).map((b) => b.data)).toEqual([{ label: 'Go', href: 'https://x.test', variant: 'secondary' }])
+    expect(buttons(back.state.doc as Doc).map((b) => b.data)).toEqual([data])
+  })
+
+  it('round-trips through setContent and a clipboard HTML paste', () => {
+    const src = createTestEditor({ plugins: [paragraph, button], doc: doc(p('x'), btn({ label: 'A', href: '/a' }), btn({ label: 'B' })) })
+    const html = src.getHTML()
+    const ed = createTestEditor({ plugins: [paragraph, button], doc: doc(p('z')), selection: caret([0, 0], 1) })
+    ed.setContent(html)
+    expect(buttons(ed.state.doc as Doc).map((b) => b.data)).toEqual([{ label: 'A', href: '/a' }, { label: 'B' }])
+    const target = setup(doc(p('z')), caret([0, 0], 1))
+    target.ed.handleIntent({
+      inputType: 'insertFromPaste',
+      data: null,
+      range: null,
+      dataTransfer: { getData: (t: string) => (t === 'text/html' ? html : '') } as unknown as DataTransfer,
+    })
+    expect(buttons(target.ed.state.doc as Doc).map((b) => b.data)).toEqual([{ label: 'A', href: '/a' }, { label: 'B' }])
   })
 
   it('an <a role=button> without an href is a button without one', () => {
