@@ -3,10 +3,12 @@ import { CodeBlockView } from '@penline/code-block/react'
 import { taskItemView } from '@penline/list/react'
 import { MentionSuggestion, MentionView, type MentionViewProps } from '@penline/mention/react'
 import { EditorContent, useEditor } from '@penline/react'
+import { TagSuggestion, TagView, type TagViewProps } from '@penline/tag/react'
 import { toggleNodeViews } from '@penline/toggle/react'
 import { CodePanel } from './CodePanel'
 import { plugins } from './editor'
 import { fakeUpload, onUploadError, revokeFakeUploads } from './fake-upload'
+import { fetchTags, onCreateTag } from './fake-tags'
 import { fetchUsers } from './fake-users'
 import { ImageViewKindContext, PlaygroundImageView } from './image-views'
 import { Sidebar } from './Sidebar'
@@ -23,9 +25,14 @@ const nodeViews = {
   mention: PlaygroundMentionView,
   codeBlock: CodeBlockView,
   taskItem: taskItemView,
+  tag: PlaygroundTagView,
   ...(nativeToggle ? {} : toggleNodeViews),
 }
-const pluginOptions = { image: { upload: fakeUpload, onUploadError }, mention: { fetchUsers } }
+const pluginOptions = {
+  image: { upload: fakeUpload, onUploadError },
+  mention: { fetchUsers },
+  tag: { items: fetchTags, onCreate: onCreateTag },
+}
 const suggestionClassNames = {
   popup: 'z-10 mt-0.5 min-w-35 rounded border border-neutral-300 bg-white shadow-md',
   list: 'm-0 list-none py-1 pl-0',
@@ -36,6 +43,13 @@ const mentionClassNames = { root: 'rounded-sm bg-blue-100 px-0.5 text-blue-800' 
 /** Module-level for a stable identity (see `nodeViews`). */
 function PlaygroundMentionView(props: MentionViewProps) {
   return <MentionView {...props} classNames={mentionClassNames} />
+}
+
+const tagClassNames = { root: 'tag-chip' }
+
+/** Module-level for a stable identity (see `nodeViews`). Colors come from styles.css (`data-color`). */
+function PlaygroundTagView(props: TagViewProps) {
+  return <TagView {...props} classNames={tagClassNames} />
 }
 
 export function App() {
@@ -80,6 +94,7 @@ export function App() {
           <EditorContent editor={editor} className="editor min-h-50 whitespace-pre-wrap rounded border border-neutral-300 bg-white p-3 outline-none focus:border-blue-500" data-testid="editor" spellCheck={false} />
         </ImageViewKindContext.Provider>
         <MentionSuggestion editor={editor} classNames={suggestionClassNames} />
+        <TagSuggestion editor={editor} classNames={suggestionClassNames} />
         <details data-testid="doc-panel" className="mt-4" onToggle={(e) => setDocOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer font-semibold">Document</summary>
           {/* Serializes on every transaction, so it only renders while open. */}

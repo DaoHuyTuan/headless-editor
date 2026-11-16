@@ -61,6 +61,27 @@ body {
   background: var(--color-neutral-100);
   border-radius: 2px;
 }
+/* Tag (@penline/tag/react): palette names map to colors; a CSS color comes as --penline-tag-color. */
+.editor .tag-chip {
+  --tag: var(--penline-tag-color, var(--color-neutral-500));
+  border-radius: 3px;
+  padding: 0 3px;
+  color: var(--tag);
+  background: color-mix(in srgb, var(--tag) 12%, transparent);
+}
+.editor .tag-chip[data-color='gray'] { --tag: var(--color-neutral-600); }
+.editor .tag-chip[data-color='red'] { --tag: var(--color-red-700); }
+.editor .tag-chip[data-color='orange'] { --tag: var(--color-orange-700); }
+.editor .tag-chip[data-color='yellow'] { --tag: var(--color-yellow-700); }
+.editor .tag-chip[data-color='green'] { --tag: var(--color-green-700); }
+.editor .tag-chip[data-color='blue'] { --tag: var(--color-blue-700); }
+.editor .tag-chip[data-color='purple'] { --tag: var(--color-purple-700); }
+.editor .tag-chip[data-color='pink'] { --tag: var(--color-pink-700); }
+.editor .tag-chip[data-selected] { outline: 2px solid var(--color-blue-500); }
+.editor .penline-tag-query {
+  background: var(--color-neutral-100);
+  border-radius: 2px;
+}
 /* Table (@penline/table): plain table DOM, no view. */
 .editor table {
   margin: 0 0 8px;

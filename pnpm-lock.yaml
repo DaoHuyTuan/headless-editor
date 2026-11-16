@@ -223,6 +223,9 @@ importers:
       '@penline/table':
         specifier: workspace:*
         version: link:../../packages/plugins/table
+      '@penline/tag':
+        specifier: workspace:*
+        version: link:../../packages/plugins/tag
       '@penline/toggle':
         specifier: workspace:*
         version: link:../../packages/plugins/toggle

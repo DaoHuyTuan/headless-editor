@@ -10,6 +10,7 @@ export type StoryId =
   | 'image'
   | 'customImage'
   | 'mention'
+  | 'tags'
   | 'codeBlock'
   | 'blockquote'
   | 'table'
@@ -62,6 +63,24 @@ const mentionDoc: Doc = {
         { text: ' and ', marks: [] },
         { id: 'm-bob', type: 'mention', data: { userId: 'u-bob', label: 'Bob' }, children: [] },
         { text: ', welcome!', marks: [] },
+      ],
+    },
+  ],
+}
+
+const tagsDoc: Doc = {
+  type: 'doc',
+  children: [
+    {
+      id: 'tagged',
+      type: 'paragraph',
+      data: {},
+      children: [
+        { text: 'Filed as ', marks: [] },
+        { id: 'tag-bug', type: 'tag', data: { id: 't-bug', label: 'bug', color: 'red' }, children: [] },
+        { text: ' and ', marks: [] },
+        { id: 'tag-docs', type: 'tag', data: { id: 't-docs', label: 'docs', color: 'blue' }, children: [] },
+        { text: ' today', marks: [] },
       ],
     },
   ],
@@ -212,6 +231,14 @@ export const stories: readonly Story[] = [
     title: 'Mention',
     description: 'Type @ to search users; Backspace after a mention removes it whole.',
     content: mentionDoc,
+  },
+  {
+    id: 'tags',
+    group: 'Tag',
+    slug: 'basic',
+    title: 'Tags',
+    description: 'Type # to pick a tag (Enter, Tab or click) or create a new one; Backspace after a tag removes it whole.',
+    content: tagsDoc,
   },
   {
     id: 'codeBlock',
