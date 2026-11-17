@@ -192,8 +192,8 @@ This declares the plugin's commands. Each entry is a factory: it takes the user'
 type Command = (props: { tr: Transaction; state: EditorState; editor: Editor; commands: TrCommands }) => boolean
 ```
 - The command edits the `tr` it is given and returns whether it applies. Return `false` without touching `tr` when it does not apply.
-- Read positions from `tr` (or `state`, the state as `tr` has it so far), never from `editor.state`: in a chain, `tr` already holds the earlier steps.
-- To build a command from others, call them through `props.commands`: each runs on the same `tr` and returns its boolean without dispatching. `editor.commands` would dispatch a transaction of its own.
+- Read positions from `tr` (or `state`, the state as `tr` has it so far), never from `editor.state`: in a chain, `tr` already holds the earlier steps. `state` is a snapshot taken when your command was called: once the command has run another one through `props.commands` (or edited `tr`), read `tr.doc` and `tr.selection`, not `state`.
+- To build a command from others, call them through `props.commands`: each runs on the same `tr` and returns its boolean without dispatching. `editor.commands` would dispatch a transaction of its own. `props.commands` holds the editor-wide commands (when two plugins declare one name, the higher-priority one, as in `editor.commands`); a plugin's own `ctx.commands` binds that plugin's own factories instead.
   ```ts
   toggleX: (): Command => ({ commands }) => commands.unsetX() || commands.setX()
   ```
@@ -217,7 +217,7 @@ Each `editor.commands.x()` call is its own transaction and its own undo step. Tw
   - `state` is the state as the shared `tr` has it so far, but plugin states (`state.pluginStates`, `ctx.getState()`) are from before the chain. A command that reads them, such as a suggestion popup's selection commands, is exact only as the first step.
   - `editor.state`, and `editor.can()` called inside a step, answer from before the chain.
   - `tr.meta` holds one value per key: two steps that set the same key (two meta commands of one plugin) collide, and the last one wins.
-  - `undo` and `redo` apply only as the sole or the first step. Later in a chain they return `false`, so the chain aborts.
+  - `undo` and `redo` apply only as the sole or the first step. Later in a chain they return `false`, so the chain aborts. That holds after any earlier step that added an op, a selection-only one (`setSelection`, a `set_selection` op) included.
 - `editor.joinHistory(fn)` folds imperative work into **the step on top** of the undo stack. Every doc-changing transaction that `fn` dispatches before it returns joins the step that was on top when the call began; with an empty stack the first one records a step and the next ones join it. Undo/redo transactions and those with `addToHistory: false` are left alone. Nested calls share the outer target. `fn`'s result is returned.
   - The target moves with the transactions: after each one, it is the step that transaction joined or recorded. If another step lands on top meanwhile (an undo inside `fn`), the next transaction records a step of its own, and the rest of `fn` joins that new step.
   - Only what `fn` dispatches before it returns is joined. An async `fn` joins only until its first `await` (dev mode warns when `fn` returns a promise). For later work, use `historyJoin`.
