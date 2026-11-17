@@ -34,11 +34,13 @@ const plugins = [paragraph, blockquote, ...lists, slashMenu.configure({
   - `command: (range) => Command` (preferred) runs on the same transaction as the deletion, for example
     `command: () => ({ commands }) => commands.setBlockType('heading', { level: 2 })`. When it returns `false` (or throws,
     or a `filterTransaction` vetoes the result), nothing is dispatched: the text and the menu stay, and there is no
-    undo or redo entry.
+    undo or redo entry. A `command` edits the transaction only, through `props.commands`: never `editor.commands` or
+    `editor.dispatch`, which dispatch a separate transaction (`can()` would then really apply it).
   - `run(editor, range)` is for items that act imperatively. It runs after the deletion, inside `editor.joinHistory`, so
     what it dispatches synchronously joins the deletion's undo step. When `run` returns `false`, throws or returns
     nothing, the text comes back (through undo, so a redo deletes it again), but only while the doc is still the one the
     deletion left: an item that changed the doc keeps its changes. Return `true` from an item that works asynchronously.
+    A failing `run` item closes the menu (the undo dismisses it), while a failing `command` item leaves it open.
 - `defaultSlashItems(editor)` lists Text, Quote, Code block, Toggle, Divider, the three lists, Table, Image and Button, each
   only when the editor has its command (looked up by name: this package depends on no other plugin) and `editor.can()`
   runs it at the caret. Quote and the lists are hidden when the caret is in one already.

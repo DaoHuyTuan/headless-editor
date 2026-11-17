@@ -47,6 +47,10 @@ export interface SlashItem {
    * throws (reported) or leaves `tr.rejected` set, or a `filterTransaction` vetoes the tr, nothing is
    * dispatched: the `/query` text stays and the menu stays open (`selectSlashItem` returns `false`).
    * `editor.can().selectSlashItem(i)` runs the command too, without dispatching.
+   *
+   * Edit `tr` only, directly or through `props.commands`: never call `editor.commands` or
+   * `editor.dispatch` from it (that dispatches a separate tr, which `can()` would really apply and a
+   * real run would leave half applied).
    */
   command?: (range: Range) => Command
   /**
