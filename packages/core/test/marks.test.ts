@@ -218,3 +218,88 @@ describe('mark order and validation', () => {
     expect(tr.storedMarks).toBeNull()
   })
 })
+
+describe('non-inclusive marks', () => {
+  const lnk = definePlugin({
+    name: 'lnk',
+    mark: { inclusive: false, render: () => ({ tag: 'a' }) },
+    data: z.object({ href: z.string() }),
+  })
+  const chip = definePlugin({ name: 'chip', node: { kind: 'inline', atom: true } })
+  const L = (href: string) => ({ type: 'lnk', data: { href } })
+  const A = L('a')
+  const setupL = (content: Doc, selection?: Selection) =>
+    createTestEditor({ plugins: [testParagraph, testBold, italic, lnk, chip], doc: content, selection })
+
+  it('the registry reports inclusive (default) and non-inclusive marks', () => {
+    const ed = setupL(doc(p('x')))
+    expect(ed.registry.isInclusive('bold')).toBe(true)
+    expect(ed.registry.isInclusive('lnk')).toBe(false)
+    expect(ed.registry.isInclusive('unknown')).toBe(true)
+  })
+
+  it('marksAt drops it at the end of the mark, keeps it in the middle', () => {
+    const end = setupL(doc(p(txt('ab', 'bold', A), 'cd')), sel([0, 1], 0))
+    expect(marksAt(end.state, end.registry)).toEqual([bold])
+    // Without a registry every mark is inclusive (the old result).
+    expect(marksAt(end.state)).toEqual([bold, A])
+    const blockEnd = setupL(doc(p('x', txt('ab', A))), sel([0, 1], 2))
+    expect(marksAt(blockEnd.state, blockEnd.registry)).toEqual([])
+    const middle = setupL(doc(p(txt('ab', A))), sel([0, 0], 1))
+    expect(marksAt(middle.state, middle.registry)).toEqual([A])
+  })
+
+  it('marksAt drops it at the start of a block and after an inline atom', () => {
+    const start = setupL(doc(p(txt('ab', A))), sel([0, 0], 0))
+    expect(marksAt(start.state, start.registry)).toEqual([])
+    const afterAtom = setupL(doc(p('x', el('chip'), txt('ab', A))), sel([0, 2], 0))
+    expect(marksAt(afterAtom.state, afterAtom.registry)).toEqual([])
+  })
+
+  it('marksAt drops it between two different links, keeps it between two texts of the same link', () => {
+    const ed = setupL(doc(p(txt('ab', A), txt('cd', L('b')))), sel([0, 1], 0))
+    expect(marksAt(ed.state, ed.registry)).toEqual([])
+    const same = setupL(doc(p(txt('ab', 'italic', A), txt('cd', A))), sel([0, 1], 0))
+    expect(marksAt(same.state, same.registry)).toEqual([ital, A])
+  })
+
+  it('isActive is false at the end of a link, true in its middle', () => {
+    expect(setupL(doc(p(txt('ab', A), 'cd')), sel([0, 1], 0)).isActive('lnk')).toBe(false)
+    expect(setupL(doc(p(txt('ab', A))), sel([0, 0], 2)).isActive('lnk')).toBe(false)
+    expect(setupL(doc(p(txt('ab', A))), sel([0, 0], 1)).isActive('lnk')).toBe(true)
+    const ed = setupL(doc(p(txt('ab', A))), sel([0, 0], 2))
+    expect(isMarkActive(ed.state, 'lnk', undefined, ed.registry)).toBe(false)
+  })
+
+  it('typing at the end of a link does not extend it; in its middle it does', () => {
+    const end = setupL(doc(p(txt('ab', A))), sel([0, 0], 2))
+    end.commands.insertText('x')
+    expect(stripIds(end.getJSON())).toEqual(stripIds(doc(p(txt('ab', A), 'x'))))
+    const middle = setupL(doc(p(txt('ab', A))), sel([0, 0], 1))
+    middle.commands.insertText('x')
+    expect(stripIds(middle.getJSON())).toEqual(stripIds(doc(p(txt('axb', A)))))
+  })
+
+  it('typing at the start of a link at a block start does not extend it', () => {
+    const ed = setupL(doc(p(txt('ab', A))), sel([0, 0], 0))
+    ed.commands.insertText('x')
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p('x', txt('ab', A)))))
+  })
+
+  it('toggleMark at the end of a bold link stores the other marks only, and typing uses them', () => {
+    const ed = setupL(doc(p(txt('ab', 'bold', A))), sel([0, 0], 2))
+    expect(ed.commands.toggleMark('italic')).toBe(true)
+    expect(ed.state.storedMarks).toEqual([bold, ital])
+    ed.commands.insertText('x')
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p(txt('ab', 'bold', A), txt('x', 'bold', 'italic')))))
+  })
+
+  it('toggling bold off at the end of a bold link stores nothing of the link', () => {
+    const ed = setupL(doc(p(txt('ab', 'bold', A))), sel([0, 0], 2))
+    expect(ed.isActive('bold')).toBe(true)
+    expect(ed.commands.toggleMark('bold')).toBe(true)
+    expect(ed.state.storedMarks).toEqual([])
+    ed.commands.insertText('x')
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p(txt('ab', 'bold', A), 'x'))))
+  })
+})

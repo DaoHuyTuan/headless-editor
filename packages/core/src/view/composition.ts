@@ -100,7 +100,7 @@ function onCompositionStart(view: EditorView): void {
   if (sel) {
     const state = editor.state
     const marks = state.storedMarks ?? (isCollapsed(sel) ? null : marksOfRange(state.doc, sel, editor.registry))
-    compositionMarks.set(view, marks ?? marksAt(state))
+    compositionMarks.set(view, marks ?? marksAt(state, editor.registry))
   } else {
     compositionMarks.delete(view)
   }

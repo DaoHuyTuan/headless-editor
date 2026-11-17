@@ -5,6 +5,7 @@ import type { ElementNode, Node, Selection, TextNode } from '../../src/model/typ
 import { definePlugin } from '../../src/index'
 import { modelToDom } from '../../src/internal'
 import { createTestEditor, doc, txt } from '../../src/testing/index'
+import type { AnyPlugin } from '../../src/plugin/types'
 import { testBold, testParagraph } from '../fixtures'
 
 const p = (id: string, ...children: Node[]): ElementNode => ({ id, type: 'paragraph', data: {}, children })
@@ -14,8 +15,8 @@ const range = (path: number[], from: number, to: number): Selection => single({
   focus: { path, offset: to },
 })
 
-function mount(children: ElementNode[], selection: Selection) {
-  const editor = createTestEditor({ plugins: [testParagraph, testBold], doc: doc(...children), selection })
+function mount(children: ElementNode[], selection: Selection, extra: AnyPlugin[] = []) {
+  const editor = createTestEditor({ plugins: [testParagraph, testBold, ...extra], doc: doc(...children), selection })
   const root = document.createElement('div')
   document.body.appendChild(root)
   editor.mount(root)
@@ -153,6 +154,17 @@ describe('composition', () => {
     expect(editor.state.selection).toEqual(caret([0, 1], 1))
     expect(root.querySelector('strong')!.textContent).toBe('X')
     expect(root.textContent).toBe('aXb')
+  })
+
+  it('composing at the end of a non-inclusive mark does not extend it (the typing rule)', () => {
+    const lnk = definePlugin({ name: 'lnk', mark: { inclusive: false, render: () => ({ tag: 'a' }) } })
+    const A = { type: 'lnk', data: {} }
+    const { editor, root, view } = mount([p('p1', txt('ab', 'bold', A))], caret([0, 0], 2), [lnk])
+    fire(root, 'compositionstart')
+    imeWrite(view, [0, 0], 'ab好')
+    fire(root, 'compositionend')
+    expect(editor.state.doc.children[0]!.children).toEqual([txt('ab', 'bold', A), txt('好', 'bold')])
+    expect(root.querySelector('a')!.textContent).toBe('ab')
   })
 
   it('composing at offset 0 of a bold text after plain text follows the typing rule', () => {

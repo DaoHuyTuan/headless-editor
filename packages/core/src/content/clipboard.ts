@@ -100,7 +100,7 @@ function pasteMarks(editor: Editor, at: SelectionRange | null): Mark[] {
   if (!range) return []
   if (!at && storedMarks) return storedMarks
   const covered = marksOfRange(doc, range, editor.registry)
-  return covered ?? marksAt({ doc, selection: single(range), storedMarks: null })
+  return covered ?? marksAt({ doc, selection: single(range), storedMarks: null }, editor.registry)
 }
 
 /**

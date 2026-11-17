@@ -201,6 +201,32 @@ describe('non-inclusive ends', () => {
     expect(json(b)).toEqual(stripIds(doc(p(txt('ab', 'bold', L('/a')), txt('c', 'bold')))))
   })
 
+  it('Mod-b at the end of a link, then typing: bold text after the link, not in it', () => {
+    const ed = setup(doc(p(txt('ab', L('/a')))), sel([0, 0], 2))
+    expect(ed.commands.toggleMark('bold')).toBe(true)
+    expect(ed.state.storedMarks).toEqual([{ type: 'bold', data: {} }])
+    type(ed, 'cd')
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('ab', L('/a')), txt('cd', 'bold')))))
+  })
+
+  it('a plain-text paste at the end of a link does not extend it', () => {
+    const ed = setup(doc(p(txt('ab', L('/a')))), sel([0, 0], 2))
+    paste(ed, { 'text/plain': 'cd' })
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('ab', L('/a')), txt('cd')))))
+  })
+
+  it('with several carets, each follows its own place: a link end does not grow, a link middle does', () => {
+    const ed = setup(
+      doc(p(txt('ab', L('/a')), txt(' '), txt('cdef', L('/c')))),
+      createSelection([
+        { anchor: { path: [0, 0], offset: 2 }, focus: { path: [0, 0], offset: 2 } },
+        { anchor: { path: [0, 2], offset: 2 }, focus: { path: [0, 2], offset: 2 } },
+      ]),
+    )
+    type(ed, 'x')
+    expect(json(ed)).toEqual(stripIds(doc(p(txt('ab', L('/a')), txt('x '), txt('cdxef', L('/c'))))))
+  })
+
   it('the typed text after a link is one undo step with the typing', () => {
     const ed = setup(doc(p(txt('ab', L('/a')))), sel([0, 0], 2))
     type(ed, 'c')

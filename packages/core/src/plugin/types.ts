@@ -129,6 +129,13 @@ export interface NodeSpec {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export interface MarkSpec<D = Data, O = any> {
   render: (data: D, ctx: { options: O }) => MarkDOM
+  /**
+   * Whether text typed (pasted, composed) at an edge of the mark gets it. Default true. A
+   * non-inclusive mark (a link) is carried only inside it: a caret keeps it when the characters
+   * before and after it both have it with equal data, so it does not grow at its end, at its start
+   * at a block start or after an inline node, or next to a different mark of its type.
+   */
+  inclusive?: boolean
 }
 
 export type DOMEventName = 'keydown' | 'beforeinput' | 'input'

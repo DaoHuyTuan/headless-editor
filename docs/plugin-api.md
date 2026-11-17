@@ -148,9 +148,14 @@ const tableCell = definePlugin({ name: 'tableCell', node: { kind: 'block', conte
 
 ### `mark`
 ```ts
-{ render: (data: D, ctx: { options: O }) => { tag: string; attrs?: Record<string, string | number | undefined>; style?: Record<string, string> } }
+{
+  render: (data: D, ctx: { options: O }) => { tag: string; attrs?: Record<string, string | number | undefined>; style?: Record<string, string> }
+  inclusive?: boolean // default true
+}
 ```
 This describes how a mark wraps its text in the view and in `getHTML()`. `render` gets the mark's validated `data` and the plugin's current `options`. When the options change (`setPluginOptions`), the text carrying the mark is re-rendered. Merge `options.HTMLAttributes` with `mergeAttrs(options.HTMLAttributes, dataDrivenAttrs)`: HTMLAttributes go first and data-driven attributes win.
+
+`inclusive: false` keeps text typed at the mark's edges out of it (a link). A caret carries such a mark only when the characters before and after it both have it with equal data (ProseMirror's `$pos.marks()`): typing in the middle of a link extends it, typing at its end, at its start at a block start or after an inline node, or between two different links does not. The rule applies wherever the core reads the caret's marks: typing, plain-text paste, IME composition, Mod-b at a caret (the stored marks start from the caret's marks, so they never hold the link there), `isActive` and `markInputRule`. Typing over a range still keeps the marks of the replaced text. `editor.registry.isInclusive(type)` reads it (unknown marks are inclusive).
 
 ### `data`
 A [Standard Schema](https://standardschema.dev) such as a zod object. It validates and types the JSON `data` stored on every node or mark of this type.

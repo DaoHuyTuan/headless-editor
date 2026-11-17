@@ -46,6 +46,7 @@ export { historyPlugin } from './history'
 // Comparisons and marks.
 export { deepEqualJson, sameMarkSet } from './model/node'
 export { isMarkActive, marksAt } from './transaction/marks'
+export type { MarkTypes } from './transaction/marks'
 export type { MarkStateView } from './transaction/marks'
 
 // Keys.
