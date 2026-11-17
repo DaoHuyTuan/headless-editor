@@ -80,6 +80,20 @@ export type BoundCommands<C> = {
   [K in keyof C]: C[K] extends (...args: infer A) => Command ? (...args: A) => boolean : never
 }
 
+/**
+ * `editor.chain()`: every command of `C` with its parameters, each recording a step and returning the
+ * chain, plus `command(fn)` for an inline step and `run()`, which runs the steps on one tr (see
+ * `Editor.chain`).
+ */
+export type ChainedCommands<C> = {
+  [K in Exclude<keyof C, 'command' | 'run'>]: C[K] extends (...args: infer A) => Command ? (...args: A) => ChainedCommands<C> : never
+} & {
+  /** An inline step: edits the chain's tr and returns whether it applied, like a `Command`. */
+  command(fn: Command): ChainedCommands<C>
+  /** Runs the steps on one tr and dispatches it once; false when a step failed or the tr was dropped. */
+  run(): boolean
+}
+
 export interface PluginContext<O, S, C extends CommandMap = NoOptions, T = unknown> {
   editor: Editor
   name: string

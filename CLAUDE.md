@@ -47,8 +47,8 @@ Longer docs:
   - `structure.ts`: `wrap`, `lift`, `setBlockType`, `split`, `join` and their `can*` checks (valid or no ops).
   - `slice.ts`: `Slice`, `getSlice`, `insertSlice` (the schema fitter).
   - `touched.ts`: the ids a tr touched; normalization checks content only there.
-- `editor.ts`: `Editor` (`dispatch`, the pipeline, `bindCommands`, `can()`, `isActive`, `passesFilters`).
-- `history.ts`: undo/redo, grouping, rebase, and folding normalization ops.
+- `editor.ts`: `Editor` (`dispatch`, the pipeline, `bindCommands`, `can()`, `chain()` and `runSteps`, `joinHistory`, `isActive`, `passesFilters`).
+- `history.ts`: undo/redo, grouping, rebase, folding normalization ops, and named joins (`meta.historyJoin`, `historyStepId`).
 - `normalize.ts`: normalization rules. The content rule applies the schema at every depth (touched nodes only); rule 8 strips the marks and inline nodes a textblock does not allow; rule 11 splits inline blocks at `\n`.
 - `core-plugin.ts`: default intents (typing, paste, delete) and core commands.
 - `content/clipboard.ts`: clipboard parse and serialize (`parseSliceFromClipboard`; the JSON flavor carries open depths).

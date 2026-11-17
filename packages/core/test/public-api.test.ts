@@ -6,7 +6,7 @@ import * as internal from '../src/internal'
 // deliberate API change (and needs a changeset). Internals go to @penline/core/internal instead.
 const PUBLIC = [
   'DECO_ATTR', 'Editor', 'IGNORE_ATTR', 'Transaction', 'WIDGET_ATTR', 'clearHistory', 'comparePath', 'comparePoint',
-  'createId', 'createSelection', 'definePlugin', 'findPathById', 'findTrigger', 'getNode', 'getParent',
+  'createId', 'createSelection', 'definePlugin', 'findPathById', 'findTrigger', 'getNode', 'getParent', 'historyStepId',
   'isAncestorPath', 'isCollapsed', 'isElement', 'isNodeRange', 'isNodeSelection', 'isText', 'mainRange', 'markInputRule', 'mergeAttrs',
   'nextPath', 'nodeEntries', 'nodeSelection', 'nodeText', 'parentPath', 'parseHTML', 'pointEquals', 'previousPath',
   'rangeEquals', 'rewriteHistoryData', 'selectionEquals', 'setIdGenerator', 'single', 'textEntries', 'toRange',

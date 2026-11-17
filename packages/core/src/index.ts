@@ -45,6 +45,7 @@ export { transformPoint, transformSelection } from './ops/transform'
 export type {
   AnyPlugin,
   AnyPluginSpec,
+  ChainedCommands,
   Command,
   CommandFactory,
   CommandMap,
@@ -93,6 +94,8 @@ export { parseHTML } from './html/parse'
 export { Editor } from './editor'
 export type {
   BoundCommands,
+  EditorCan,
+  EditorChain,
   EditorCommands,
   EditorEvent,
   EditorEventName,
@@ -106,7 +109,7 @@ export type { Platform } from './keymap'
 export { markInputRule } from './input-rules'
 export { findTrigger } from './suggestion'
 export type { FindTriggerOptions, TriggerMatch } from './suggestion'
-export { clearHistory, rewriteHistoryData } from './history'
+export { clearHistory, historyStepId, rewriteHistoryData } from './history'
 export type { Decoration, DecorationAttrs, InlineDecoration, WidgetDecoration } from './view/decorations'
 export { DECO_ATTR, WIDGET_ATTR } from './view/decorations'
 export { IGNORE_ATTR } from './view/ignore'

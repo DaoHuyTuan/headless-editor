@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createSelection, mainRange } from '../src/model/selection'
 import { historyPlugin } from '../src/history'
-import { clearHistory, definePlugin, findPathById, getNode, rewriteHistoryData, Transaction } from '../src/index'
+import { clearHistory, definePlugin, findPathById, getNode, historyStepId, rewriteHistoryData, Transaction } from '../src/index'
 import type { AnyPlugin } from '../src/plugin/types'
 import type { Data, Doc, ElementNode, Node, Selection } from '../src/model/types'
 import { createTestEditor, doc, el, sel, stripIds, txt } from '../src/testing/index'
@@ -1568,5 +1568,207 @@ describe('history: appends and vetoes (coverage)', () => {
     expect(ed.runKeymap('Ctrl-z')).toBe(false)
     expect(text()).toBe('a')
     expect(stacks()).toBe(before)
+  })
+})
+
+describe('editor.joinHistory', () => {
+  const steps = (s: HistoryState) => s.undo.length
+
+  it('joins the trs dispatched inside fn to the step on top', () => {
+    const { ed, type, text, stacks } = setup()
+    type('a')
+    const id = historyStepId(ed)
+    expect(id).not.toBeNull()
+    const result = ed.joinHistory(() => {
+      ed.commands.insertText('b')
+      ed.commands.splitBlock()
+      return 'done'
+    })
+    expect(result).toBe('done')
+    expect(steps(stacks())).toBe(1)
+    expect(historyStepId(ed)).toBe(id)
+    expect(ed.commands.undo()).toBe(true)
+    expect(text()).toEqual(stripIds(doc(p(''))))
+    expect(ed.state.selection).toEqual(sel([0, 0], 0))
+    expect(ed.commands.redo()).toBe(true)
+    expect(text()).toEqual(stripIds(doc(p('ab'), p(''))))
+  })
+
+  it('with empty stacks, records one step for everything fn dispatches', () => {
+    const { ed, text, stacks } = setup()
+    ed.joinHistory(() => {
+      ed.commands.insertText('a')
+      ed.commands.insertText('b')
+    })
+    expect(steps(stacks())).toBe(1)
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p(''))))
+  })
+
+  it('closes the joined step: typing right after is a step of its own', () => {
+    const { ed, type, text } = setup()
+    type('a')
+    ed.joinHistory(() => ed.commands.insertText('b'))
+    type('c')
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p('ab'))))
+  })
+
+  it('clears the redo stack, like any new edit', () => {
+    const { ed, type, stacks } = setup()
+    type('a')
+    ed.commands.insertText('b')
+    ed.commands.undo()
+    expect(stacks().redo).toHaveLength(1)
+    ed.joinHistory(() => ed.commands.insertText('c'))
+    expect(stacks().redo).toHaveLength(0)
+    expect(steps(stacks())).toBe(1)
+  })
+
+  it('restores the depth when fn throws: later trs record normally', () => {
+    const { ed, type, stacks } = setup()
+    type('a')
+    expect(() =>
+      ed.joinHistory(() => {
+        ed.commands.insertText('b')
+        throw new Error('boom')
+      }),
+    ).toThrow('boom')
+    expect(steps(stacks())).toBe(1)
+    ed.commands.insertText('c')
+    expect(steps(stacks())).toBe(2)
+  })
+
+  it('a dispatch made later through a reference captured inside fn records its own step', () => {
+    const { ed, type, text, stacks } = setup()
+    type('a')
+    let later = (): boolean => false
+    ed.joinHistory(() => {
+      ed.commands.insertText('b')
+      later = () => ed.commands.insertText('c')
+    })
+    expect(later()).toBe(true)
+    expect(steps(stacks())).toBe(2)
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p('ab'))))
+  })
+
+  it("never marks undo/redo trs, trs kept out of history or selection-only trs", () => {
+    const { ed, type, stacks } = setup(doc(p('xy')), sel([0, 0], 2))
+    type('a')
+    ed.commands.insertText('b')
+    const seen: Transaction[] = []
+    ed.on('transaction', (e) => seen.push(e.tr))
+    ed.joinHistory(() => {
+      ed.commands.undo()
+      const outside = ed.createTransaction()
+      outside.insertText('!', { anchor: { path: [0, 0], offset: 0 }, focus: { path: [0, 0], offset: 0 } })
+      outside.meta.addToHistory = false
+      ed.dispatch(outside)
+      const move = ed.createTransaction()
+      move.setSelection(sel([0, 0], 0))
+      ed.dispatch(move)
+    })
+    expect(seen).toHaveLength(3)
+    for (const t of seen) expect('historyJoin' in t.meta).toBe(false)
+    expect(steps(stacks())).toBe(1)
+    expect(stacks().redo).toHaveLength(1)
+  })
+
+  it('appended trs of a joined tr join the step too', () => {
+    const bang = definePlugin({
+      name: 'bang',
+      appendTransaction: (trs, _old, state) => {
+        if (!trs.some((t) => t.meta.origin === 'command')) return null
+        const t = new Transaction(state, trs[0]!.registry)
+        t.insertText('!', mainRange(state.selection!))
+        return t
+      },
+    })
+    const clock = { t: 1000 }
+    const ed = createTestEditor({
+      plugins: [testParagraph, historyPlugin.configure({ now: () => clock.t }), bang],
+      history: false,
+      doc: doc(p('')),
+      selection: sel([0, 0], 0),
+    })
+    ed.handleIntent({ inputType: 'insertText', data: 'a', range: null })
+    ed.joinHistory(() => ed.commands.insertText('b'))
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p('ab!'))))
+    expect(ed.getPluginState<HistoryState>('history').undo).toHaveLength(1)
+    ed.commands.undo()
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p(''))))
+  })
+
+  it('a tr that comes after another step landed on top records its own step', () => {
+    const { ed, type, text, stacks } = setup()
+    type('a')
+    ed.commands.insertText('b')
+    // Inside fn: the undo puts another step on top, so the next tr does not join the one it named.
+    ed.joinHistory(() => {
+      ed.commands.undo()
+      ed.commands.insertText('c')
+      ed.commands.insertText('d')
+    })
+    expect(steps(stacks())).toBe(2)
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p('a'))))
+  })
+
+  it('meta.historyJoin by hand: joins while the named step is on top, else records its own', () => {
+    const { ed, type, text, stacks } = setup()
+    type('a')
+    const first = historyStepId(ed)
+    const join = (s: string, id: number | null) => {
+      const tr = ed.createTransaction()
+      tr.insertText(s)
+      tr.meta.historyJoin = id
+      ed.dispatch(tr)
+    }
+    join('b', first)
+    expect(steps(stacks())).toBe(1)
+    ed.commands.insertText('c')
+    expect(steps(stacks())).toBe(2)
+    join('d', first)
+    expect(steps(stacks())).toBe(3)
+    join('e', null)
+    expect(steps(stacks())).toBe(4)
+    ed.commands.undo()
+    ed.commands.undo()
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p('ab'))))
+  })
+
+  it('nested calls share the outer target', () => {
+    const { ed, type, text, stacks } = setup()
+    type('a')
+    ed.joinHistory(() => {
+      ed.commands.insertText('b')
+      ed.joinHistory(() => ed.commands.insertText('c'))
+      ed.commands.insertText('d')
+    })
+    expect(steps(stacks())).toBe(1)
+    expect(text()).toEqual(stripIds(doc(p('abcd'))))
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p(''))))
+  })
+
+  it('a chain inside joinHistory joins as one tr', () => {
+    const { ed, type, text, stacks } = setup()
+    type('a')
+    ed.joinHistory(() => ed.chain().insertText('b').splitBlock().run())
+    expect(steps(stacks())).toBe(1)
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p(''))))
+  })
+
+  it('keeps step ids through undo and redo', () => {
+    const { ed, type } = setup()
+    type('a')
+    const id = historyStepId(ed)
+    ed.commands.undo()
+    expect(historyStepId(ed)).toBeNull()
+    ed.commands.redo()
+    expect(historyStepId(ed)).toBe(id)
   })
 })

@@ -14,6 +14,11 @@ import type { EditorState } from './state'
 import type { Transaction } from './transaction/transaction'
 
 export interface HistoryEntry {
+  /**
+   * Unique per step (across editors), kept while the step grows (grouping, joins), is rebased, undone
+   * or redone. `meta.historyJoin` names a step by it.
+   */
+  id: number
   /** Doc ops of the recorded tr(s), normalization ops included, in application order. */
   ops: Operation[]
   /**
@@ -50,6 +55,8 @@ export interface HistoryOptions {
 type HistoryAction = 'undo' | 'redo'
 
 const EMPTY: HistoryState = { undo: [], redo: [] }
+
+let lastEntryId = 0
 
 function entryKind(tr: Transaction): string {
   // A fired input rule is its own step: never merged into the typing before or after it.
@@ -384,11 +391,27 @@ function applyHistory(prev: HistoryState, tr: Transaction, options: HistoryOptio
   const time = options.now()
   const kind = entryKind(tr)
   const last = prev.undo[prev.undo.length - 1]
-  if (last && !last.closed && isGroupable(kind) && last.kind === kind && time - last.time <= options.groupDelay) {
+  // A named join (`meta.historyJoin`): into the top step while it is the one named, else a step of
+  // its own; never grouped, and closed, so later typing does not merge into it either.
+  const join = tr.meta.historyJoin
+  if (join !== undefined) {
+    if (last && typeof join === 'number' && last.id === join) {
+      const joined: HistoryEntry = { ...last, ops: [...last.ops, ...ops], selectionAfter: tr.selection, closed: true }
+      return { undo: [...prev.undo.slice(0, -1), joined], redo: [] }
+    }
+  } else if (last && !last.closed && isGroupable(kind) && last.kind === kind && time - last.time <= options.groupDelay) {
     const merged: HistoryEntry = { ...last, ops: [...last.ops, ...ops], selectionAfter: tr.selection, time }
     return { undo: [...prev.undo.slice(0, -1), merged], redo: [] }
   }
-  const entry: HistoryEntry = { ops, selectionBefore: tr.before.selection, selectionAfter: tr.selection, time, kind, closed: false }
+  const entry: HistoryEntry = {
+    id: ++lastEntryId,
+    ops,
+    selectionBefore: tr.before.selection,
+    selectionAfter: tr.selection,
+    time,
+    kind,
+    closed: join !== undefined,
+  }
   // The bottom entry is the oldest step and nothing depends on it, so dropping it keeps the rest valid.
   const undo = [...prev.undo, entry]
   return { undo: undo.length > options.depth ? undo.slice(undo.length - Math.max(options.depth, 0)) : undo, redo: [] }
@@ -497,6 +520,20 @@ export function clearHistory(editor: Editor): void {
   editor.dispatch(tr)
 }
 
+/** The id of the step on top of `state`'s undo stack; null when it is empty or there is no history. */
+export function historyStepIdOf(state: EditorState): number | null {
+  const stacks = state.pluginStates.get('history') as HistoryState | undefined
+  return stacks?.undo[stacks.undo.length - 1]?.id ?? null
+}
+
+/**
+ * The id of the undo step on top of the undo stack (null when it is empty or history is off): set it
+ * as `tr.meta.historyJoin` on a later tr to join that step while it is still on top.
+ */
+export function historyStepId(editor: Editor): number | null {
+  return historyStepIdOf(editor.state)
+}
+
 /**
  * Built-in undo/redo plugin, prepended by the Editor unless `history: false`.
  * Records every doc-changing tr (as finally normalized); consecutive input of the same kind
@@ -508,6 +545,8 @@ export function clearHistory(editor: Editor): void {
  * cannot be undo steps of their own: an appended tr either joins the step or, with its own
  * `addToHistory: false`, stays outside history. To record a separate step, dispatch a tr later (not
  * from `appendTransaction`).
+ * A recorded tr with `meta.historyJoin` (set by `editor.joinHistory`, or by hand from `historyStepId`)
+ * joins the top step when its id is that value, and otherwise records a step of its own.
  *
  * The `undo` / `redo` commands fill the tr with the entry's ops and mark it `origin: 'history'`.
  * Ops a composed command adds to that same tr after them (e.g. `undo` then `insertText` in one

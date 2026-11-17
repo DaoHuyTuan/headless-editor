@@ -1,5 +1,5 @@
 import { corePlugin } from './core-plugin'
-import { historyPlugin } from './history'
+import { historyPlugin, historyStepIdOf } from './history'
 import { normalizeKeyName, type Platform } from './keymap'
 import { parseHTML } from './html/parse'
 import { checkTag, serializeHTML } from './html/serialize'
@@ -16,6 +16,7 @@ import { blockAncestorOfType } from './schema/validate'
 import type {
   AnyPlugin,
   BoundCommands,
+  ChainedCommands,
   Command,
   CommandsOf,
   DOMEventName,
@@ -85,6 +86,12 @@ type AnyCommandFactory = (...args: unknown[]) => Command
 
 export type EditorCommands<P extends readonly AnyPlugin[]> = BoundCommands<CommandsOf<EditorPlugins<P>>>
 
+/** `editor.chain()`: the editor's commands as chain steps, plus `command(fn)` and `run()`. */
+export type EditorChain<P extends readonly AnyPlugin[]> = ChainedCommands<CommandsOf<EditorPlugins<P>>>
+
+/** `editor.can()`: the editor's commands, answered without dispatching, plus `chain()`. */
+export type EditorCan<P extends readonly AnyPlugin[]> = EditorCommands<P> & { chain(): EditorChain<P> }
+
 /** `editor.storage`: each plugin's storage keyed by plugin name (plugins without storage are absent). */
 export type EditorStorage<P extends readonly AnyPlugin[]> = StorageOf<EditorPlugins<P>>
 
@@ -138,6 +145,11 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
   private destroying = false
   /** True while `dispatch` runs the pipeline (before events are emitted). */
   private computing = false
+  /** > 0 while `chain().run()` runs its steps: a dispatch then would make the chain's tr stale. */
+  private chaining = 0
+  /** > 0 inside `joinHistory`, whose trs get `meta.historyJoin = joinTarget`. */
+  private joinDepth = 0
+  private joinTarget: number | null = null
 
   constructor(options: EditorOptions<P>) {
     this.dev = options.dev ?? false
@@ -226,8 +238,51 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
    * included) without dispatching. Not covered: while the pipeline is computing or after `destroy()`
    * a real dispatch is dropped, yet `can()` still answers as if it would apply.
    */
-  can(): EditorCommands<P> {
-    return this.bindCommands(this.commandFactories, false) as EditorCommands<P>
+  can(): EditorCan<P> {
+    const out: Record<string, unknown> = this.bindCommands(this.commandFactories, false)
+    out.chain = () => this.createChain(false)
+    return out as EditorCan<P>
+  }
+
+  /**
+   * Several commands as one: each call records a step (a command of `editor.commands` with its
+   * arguments, or an inline `command(fn)`); `run()` runs them in order on one fresh tr (origin
+   * `command`) and dispatches it once, so the filters, normalization and history see one tr: one
+   * undo step. Each step gets `{ tr, state, editor }`, `state` being the state as the tr has it so far
+   * (doc, selection, stored marks; plugin states are those from before the chain).
+   *
+   * Atomic: the first step that returns false, or that leaves the tr rejected, stops the chain and
+   * nothing is dispatched (`run()` is false; a rejected tr throws in dev, as dispatching it would).
+   * `run()` is also false when the pipeline dropped the tr (a `filterTransaction` veto), and true
+   * without dispatching when the steps changed nothing. A step must edit the tr it is given: one that
+   * dispatches (`editor.dispatch`, or a bound command that applies) throws in dev and is dropped
+   * otherwise. `can().chain()` answers the same without dispatching.
+   */
+  chain(): EditorChain<P> {
+    return this.createChain(true)
+  }
+
+  /**
+   * Runs `fn` and returns its result; every doc-changing tr dispatched meanwhile joins the undo step
+   * that was on top of the undo stack when the outermost `joinHistory` call began, as if made with
+   * it. With an empty stack, the first one records a step and the next ones join it. To make several
+   * commands one new step, use `chain()` instead.
+   *
+   * Each root tr that changes the doc, is not an undo/redo (origin `history`), is not kept out of
+   * history (`addToHistory: false`) and has no `historyJoin` of its own gets `meta.historyJoin` (see
+   * `TransactionMeta`); its appended trs join with it. Nested calls share the outer target. Only what
+   * `fn` dispatches before it returns is joined: a tr dispatched later (a captured callback, a
+   * promise) records its own step.
+   */
+  joinHistory<T>(fn: () => T): T {
+    if (this.joinDepth === 0) this.joinTarget = historyStepIdOf(this._state)
+    this.joinDepth++
+    try {
+      return fn()
+    } finally {
+      this.joinDepth--
+      if (this.joinDepth === 0) this.joinTarget = null
+    }
   }
 
   /**
@@ -242,6 +297,17 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
       if (this.dev) throw new Error('Cannot dispatch during transaction processing')
       return
     }
+    if (this.chaining > 0) {
+      if (this.dev) throw new Error("Cannot dispatch while a chain runs its steps: edit the chain's tr instead")
+      return
+    }
+    const joining =
+      this.joinDepth > 0 &&
+      tr.docChanged &&
+      tr.meta.origin !== 'history' &&
+      tr.meta.addToHistory !== false &&
+      tr.meta.historyJoin === undefined
+    if (joining) tr.meta.historyJoin = this.joinTarget
     const committed: Committed[] = []
     this.computing = true
     try {
@@ -279,6 +345,8 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
     } finally {
       this.computing = false
     }
+    // The step the tr joined or recorded is the one the next trs of `joinHistory` join.
+    if (joining) this.joinTarget = historyStepIdOf(this._state)
     // Listener and lifecycle hook errors are collected over the whole loop, so one throw stops neither
     // the other listeners and hooks nor the events of later trs; the first is rethrown at the end.
     const errors: unknown[] = []
@@ -699,24 +767,69 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
   ): Record<string, (...args: unknown[]) => boolean> {
     const out: Record<string, (...args: unknown[]) => boolean> = {}
     for (const [name, factory] of factories) {
-      out[name] = (...args: unknown[]) => {
-        const tr = this.createTransaction()
-        tr.meta.origin = 'command'
-        const ok = factory(...args)({ tr, state: this._state, editor: this as unknown as Editor })
-        const changes = tr.ops.length > 0 || tr.storedMarks !== this._state.storedMarks
-        // can(): answers what the command would do, filters included, without dispatching (no
-        // appendTransaction, normalize, state apply or events).
-        if (!dispatch) return ok && (!changes || (tr.rejected === null && this.passesFilters(tr)))
-        if (ok && changes) {
-          const before = this._state
-          this.dispatch(tr)
-          // Dropped by the pipeline (a `filterTransaction` veto, or a dispatch that is not allowed
-          // now): the command did not apply.
-          if (this._state === before) return false
-        }
-        return ok
-      }
+      out[name] = (...args: unknown[]) => this.runSteps([factory(...args)], dispatch, false)
     }
     return out
+  }
+
+  /** A chain of `editor.commands` steps (see `chain`); `dispatch` false for `can().chain()`. */
+  private createChain(dispatch: boolean): EditorChain<P> {
+    const steps: Command[] = []
+    const chain: Record<string, unknown> = {}
+    for (const [name, factory] of this.commandFactories) {
+      chain[name] = (...args: unknown[]) => {
+        steps.push(factory(...args))
+        return chain
+      }
+    }
+    chain.command = (fn: Command) => {
+      steps.push(fn)
+      return chain
+    }
+    chain.run = () => this.runSteps(steps, dispatch, true)
+    return chain as EditorChain<P>
+  }
+
+  /**
+   * Runs `steps` in order on one fresh tr, stopping at the first that returns false, then dispatches
+   * it when they all applied and changed something. A bound command is one step run with `chained`
+   * false: it neither guards against dispatches nor stops on a rejected tr (its behaviour predates
+   * chains).
+   */
+  private runSteps(steps: Command[], dispatch: boolean, chained: boolean): boolean {
+    const tr = this.createTransaction()
+    tr.meta.origin = 'command'
+    const editor = this as unknown as Editor
+    let ok = true
+    if (chained) this.chaining++
+    try {
+      for (const step of steps) {
+        // The state as the tr has it so far (the editor's own until a step changed something).
+        const state =
+          tr.ops.length === 0 && tr.storedMarks === this._state.storedMarks
+            ? this._state
+            : { ...this._state, doc: tr.doc, selection: tr.selection, storedMarks: tr.storedMarks }
+        ok = step({ tr, state, editor })
+        if (!ok || (chained && tr.rejected !== null)) break
+      }
+    } finally {
+      if (chained) this.chaining--
+    }
+    if (chained && ok && tr.rejected !== null) {
+      if (dispatch && this.dev) throw new Error(tr.rejected)
+      return false
+    }
+    const changes = tr.ops.length > 0 || tr.storedMarks !== this._state.storedMarks
+    // can(): answers what the command would do, filters included, without dispatching (no
+    // appendTransaction, normalize, state apply or events).
+    if (!dispatch) return ok && (!changes || (tr.rejected === null && this.passesFilters(tr)))
+    if (ok && changes) {
+      const before = this._state
+      this.dispatch(tr)
+      // Dropped by the pipeline (a `filterTransaction` veto, or a dispatch that is not allowed
+      // now): the command did not apply.
+      if (this._state === before) return false
+    }
+    return ok
   }
 }

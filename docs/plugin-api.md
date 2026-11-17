@@ -194,6 +194,39 @@ type Command = (props: { tr: Transaction; state: EditorState; editor: Editor }) 
 - Check `tr.rejected === null` after an edit to know whether it was valid.
 - `ctx` here has no typed `commands` or `storage` yet, to avoid circular inference. The functions you return run later, so they may use the editor freely.
 
+### One undo step for several commands
+Each `editor.commands.x()` call is its own transaction and its own undo step. Two ways to group them:
+
+- `editor.chain()` makes **one new step**. Each call records a step (any command of `editor.commands`, with the same parameters, or `command(fn)` for an inline `Command`), and `run()` runs them in order on one transaction, dispatched once: one `filterTransaction` pass, one normalization, one undo step.
+  - It is atomic. The first step that returns `false` or leaves `tr.rejected` set stops the chain, and nothing is dispatched. `run()` then returns `false`, as it does after a `filterTransaction` veto.
+  - Each step gets `{ tr, state, editor }`. `state` is the state as the shared `tr` has it so far; plugin states are from before the chain. Read the doc from `tr` or `state`, not from `editor.state`.
+  - A step edits the `tr` it is given. A step that dispatches (`editor.dispatch`, or a bound command that applies) throws in dev mode and is dropped otherwise.
+  - `editor.can().chain()…run()` answers without dispatching.
+- `editor.joinHistory(fn)` folds imperative work into **the step on top** of the undo stack. Every doc-changing transaction that `fn` dispatches before it returns joins the step that was on top when the call began; with an empty stack the first one records a step and the next ones join it. Undo/redo transactions and those with `addToHistory: false` are left alone. Nested calls share the outer target. `fn`'s result is returned.
+- `tr.meta.historyJoin = id` is the same join for one transaction, with `id` from `historyStepId(editor)` (exported by `@penline/core`) read earlier. The transaction joins that step only while it is still on top of the undo stack. If another step landed in between, it records a step of its own. A joined step is closed to typing groups, and the redo stack is cleared, as for any new edit. Never write `tr.meta.appendedTo`: the editor sets it on appended transactions.
+
+From a plugin, for example a menu item that replaces the typed `/query` with a block:
+```ts
+// One undo step: undo brings the `/query` back.
+const ok = ctx.editor
+  .chain()
+  .command(({ tr }) => {
+    tr.deleteRange(queryRange)
+    return tr.rejected === null
+  })
+  .setBlockType('heading', { level: 2 })
+  .run()
+
+// Work that must join the step the user just made (here, after an async upload).
+const step = historyStepId(ctx.editor)
+upload(file).then((url) => {
+  const tr = ctx.editor.createTransaction()
+  tr.setNodeData(path, { url })
+  tr.meta.historyJoin = step
+  ctx.editor.dispatch(tr)
+})
+```
+
 ### `keymap(ctx) => Record<string, () => boolean>`
 Key bindings. Names look like `'Mod-b'`, `'Shift-Enter'`, `'Mod-Shift-z'` and `'Backspace'`:
 - `Mod` is Ctrl on Windows and Linux, and Cmd on Mac.
