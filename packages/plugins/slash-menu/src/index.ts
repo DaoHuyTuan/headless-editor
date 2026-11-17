@@ -12,13 +12,14 @@ import {
   single,
   type AnyPlugin,
   type AnySuggestionContext,
+  type Command,
+  type CommandProps,
   type Editor,
   type Point,
   type Range,
   type Suggestion,
   type SuggestionMeta,
   type SuggestionState,
-  type Transaction,
 } from '@penline/core'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
@@ -37,18 +38,33 @@ export interface SlashItem {
   /** A short text or glyph shown before the title (the default popup renders it as text). */
   icon?: string
   /**
-   * Runs the item. The `/query` text is already deleted and the selection is the caret where it was
-   * (`range`, collapsed, in the current doc; a single range, see `slashMenu`). Every tr dispatched
-   * synchronously from here joins the undo step of that deletion, so one undo restores the text and
-   * whatever the item changed. Work done later (after a file picker, a fetch) is its own step.
+   * The item's action as a `Command`, run on the tr that deletes the `/query` text (the preferred
+   * form; it wins over `run`). When it runs, the selection of `tr` is the caret where the text was
+   * (`range`, collapsed, in `tr.doc`; a single range, see `slashMenu`). Compose bound commands with
+   * `props.commands`, e.g. `command: () => ({ commands }) => commands.setBlockType('heading', { level: 2 })`.
+   *
+   * The deletion and the action are one tr and one undo step. When the command returns `false`,
+   * throws (reported) or leaves `tr.rejected` set, or a `filterTransaction` vetoes the tr, nothing is
+   * dispatched: the `/query` text stays and the menu stays open (`selectSlashItem` returns `false`).
+   * `editor.can().selectSlashItem(i)` runs the command too, without dispatching.
+   */
+  command?: (range: Range) => Command
+  /**
+   * Runs the item imperatively (when it has no `command`; an item needs one of the two). The
+   * `/query` text is already deleted (its own committed tr) and the selection is the caret where it
+   * was (`range`, collapsed, in the current doc; a single range, see `slashMenu`). `run` is called
+   * inside `editor.joinHistory`, so every tr dispatched synchronously from here joins the undo step
+   * of that deletion: one undo restores the text and whatever the item changed. Work done later
+   * (after a file picker, a fetch) is its own step.
    *
    * Return `false` when the item could not apply. The `/query` text is restored (through `undo` when
-   * history is on, so a redo deletes it again) when the item returned `false`, threw (reported) or
-   * returned nothing, and only while the doc is still the one the deletion left: an item that changed
-   * the doc keeps its changes, and the deletion, whatever it returns. Return `true` to keep the
-   * deletion although nothing changed yet (an item that works asynchronously).
+   * history is on, so a redo deletes it again: use `command` to avoid that) when the item returned
+   * `false`, threw (reported) or returned nothing, and only while the doc is still the one the
+   * deletion left: an item that changed the doc keeps its changes, and the deletion, whatever it
+   * returns. Return `true` to keep the deletion although nothing changed yet (an item that works
+   * asynchronously).
    */
-  run: (editor: AnyEditor, range: Range) => boolean | void
+  run?: (editor: AnyEditor, range: Range) => boolean | void
 }
 
 /** The items: a fixed list, or a function called on every query change (its result is filtered too). */
@@ -81,8 +97,9 @@ export interface SlashMenuOptions {
 export interface SlashMenuState extends SuggestionState<SlashItem> {}
 
 /**
- * Meta (key `slashMenu`) of the trs that change `SlashMenuState`. The tr deleting the trigger text
- * closes the menu with `run`: `item` runs once that tr is committed (`text` is the deleted text).
+ * Meta (key `slashMenu`) of the trs that change `SlashMenuState`. For an imperative item (`run`, no
+ * `command`), the tr deleting the trigger text closes the menu with `run`: `item` runs once that tr
+ * is committed (`text` is the deleted text). A `command` item closes it with a plain `close`.
  */
 export type SlashMenuMeta =
   | Exclude<SuggestionMeta<SlashItem>, { type: 'close' }>
@@ -133,7 +150,7 @@ const isItem = (u: unknown): u is SlashItem =>
   typeof (u as SlashItem).id === 'string' &&
   (u as SlashItem).id.length > 0 &&
   typeof (u as SlashItem).title === 'string' &&
-  typeof (u as SlashItem).run === 'function'
+  (typeof (u as SlashItem).command === 'function' || typeof (u as SlashItem).run === 'function')
 
 /** `items` with every group's items together, groups (and ungrouped items) in first-appearance order. */
 function grouped(items: readonly SlashItem[]): SlashItem[] {
@@ -163,53 +180,34 @@ function itemsFor(ctx: Ctx, query: string): SlashItem[] {
 }
 
 /**
- * Deletes the open trigger text (the selection becomes that one caret) and closes the menu with
- * `run`, so `item` runs once the tr is committed (`onUpdate`). The tr records normally: it is the
- * undo step the item joins.
+ * Deletes the open trigger text (the selection becomes that one caret), then:
+ * - an item with a `command` runs it on this same tr (`props`): the deletion and the action are one
+ *   tr, dispatched only when the command applied (false, a throw (reported) or `tr.rejected` drop it);
+ * - an item with only `run` closes the menu with `run`, so the item runs once the tr is committed
+ *   (`onUpdate`). The tr records normally: it is the undo step the item joins.
  */
-function selectItem(ctx: Ctx, tr: Transaction, item: SlashItem, st: SlashMenuState): boolean {
+function selectItem(ctx: Ctx, props: CommandProps, item: SlashItem, st: SlashMenuState): boolean {
+  const { tr } = props
   if (!st.range) return false
   tr.setSelection(single({ anchor: st.range.start, focus: st.range.end }))
   tr.deleteRange()
   if (tr.rejected !== null || !tr.docChanged) return false
+  if (typeof item.command === 'function') {
+    const sel = tr.selection
+    if (!sel) return false
+    const caret = mainRange(sel).focus
+    try {
+      // `state` as the tr has it now (after the deletion), as a chain step would see it.
+      const state = { ...props.state, doc: tr.doc, selection: tr.selection, storedMarks: tr.storedMarks }
+      if (item.command({ start: caret, end: caret })({ ...props, state }) !== true) return false
+    } catch (error) {
+      report(error)
+      return false
+    }
+    return tr.rejected === null
+  }
   tr.setMeta(NAME, { type: 'close', run: { item, text: `${ctx.options.trigger}${st.query}` } } satisfies SlashMenuMeta)
   return true
-}
-
-/**
- * Calls `fn` with every doc-changing tr the editor dispatches meanwhile marked as joining the undo
- * step on top of the stack (`meta.appendedTo = 'record'`, the meta history gives the trs
- * `appendTransaction` returns). The core has no public way to compose bound commands into an
- * existing step, so the editor's `dispatch` is wrapped for the duration of the call; a reference to
- * the wrapper kept past it (an item storing `editor.dispatch`) dispatches as usual, without marking.
- * Returns what `fn` returned, or `'threw'` (reported).
- */
-function joiningHistory<T>(editor: Editor, fn: () => T): T | 'threw' {
-  const target = editor as unknown as { dispatch: (tr: Transaction) => void }
-  const own = Object.prototype.hasOwnProperty.call(target, 'dispatch')
-  const base = target.dispatch
-  let active = true
-  target.dispatch = (tr: Transaction) => {
-    if (
-      active &&
-      tr.docChanged &&
-      tr.meta.addToHistory !== false &&
-      tr.meta.origin !== 'history' &&
-      tr.meta.appendedTo === undefined
-    )
-      tr.meta.appendedTo = 'record'
-    base.call(editor, tr)
-  }
-  try {
-    return fn()
-  } catch (error) {
-    report(error)
-    return 'threw'
-  } finally {
-    active = false
-    if (own) target.dispatch = base
-    else delete (target as { dispatch?: unknown }).dispatch
-  }
 }
 
 /**
@@ -230,7 +228,8 @@ function restoreTrigger(editor: Editor, text: string, caret: Point): void {
 }
 
 /**
- * Runs `item` at the caret the deletion left. When it could not apply (it returned `false`, threw,
+ * Runs an imperative `item` (`run`) at the caret the deletion left, inside `editor.joinHistory`.
+ * When it could not apply (it returned `false`, threw,
  * or returned nothing and changed nothing) and the doc is still the one the deletion left, the
  * trigger text is restored.
  */
@@ -239,7 +238,13 @@ function runItem(editor: Editor, item: SlashItem, text: string): void {
   if (!sel) return
   const caret = mainRange(sel).focus
   const after = editor.state.doc
-  const result = joiningHistory(editor, () => item.run(editor as AnyEditor, { start: caret, end: caret }))
+  let result: boolean | void = false
+  try {
+    // Every tr the item dispatches synchronously joins the deletion step (on top of the stack).
+    result = editor.joinHistory(() => item.run?.(editor as AnyEditor, { start: caret, end: caret }))
+  } catch (error) {
+    report(error)
+  }
   if (result !== true && editor.state.doc === after && !runtimeOf(editor).destroyed) restoreTrigger(editor, text, caret)
 }
 
@@ -252,7 +257,7 @@ const suggestion: Suggestion<SlashItem> = defineSuggestion<SlashItem, never, Sla
   char: (options) => options.trigger,
   openOn: 'typing',
   items: (ctx, query) => itemsFor(ctx, query),
-  select: (ctx, tr, entry, st): boolean => entry.type === 'item' && selectItem(ctx, tr, entry.item, st),
+  select: (ctx, _tr, entry, st, props): boolean => entry.type === 'item' && selectItem(ctx, props, entry.item, st),
   tab: true,
   closeOnHistory: true,
   decorationClass: SLASH_QUERY_CLASS,
@@ -272,9 +277,11 @@ const suggestion: Suggestion<SlashItem> = defineSuggestion<SlashItem, never, Sla
  * matching item only Escape is captured. A space, deleting the trigger, the caret leaving it, undo /
  * redo, a blur or an unmount close it too; it then stays closed until a trigger is typed again.
  *
- * Running an item deletes the `/query` text, then calls `item.run(editor, caret)`; the deletion and
- * what the item dispatches synchronously are one undo step (see `SlashItem.run`). An item that could
- * not apply gets the text back.
+ * Running an item deletes the `/query` text and applies the item as one undo step. A `command` item
+ * runs on the deleting tr itself: one tr, and when it does not apply nothing is dispatched (the text
+ * and the menu stay; see `SlashItem.command`). An imperative item (`run`) runs once the deletion is
+ * committed, inside `editor.joinHistory`, and gets the text back when it could not apply (see
+ * `SlashItem.run`).
  *
  * Several ranges: acts on the main range on purpose. The menu follows the main caret, and running an
  * item first collapses the selection to that caret, so the item applies there alone.
@@ -300,7 +307,9 @@ export const slashMenu = definePlugin({
     return {
       /**
        * Deletes the `/query` text and runs item `index` (default the highlighted one), as one undo step.
-       * False when closed or out of range. `can()` never runs the item.
+       * False when closed or out of range, or when the item's `command` does not apply (nothing is
+       * dispatched then). `can()` runs a `command` item's command without dispatching, and never
+       * calls a `run`.
        */
       selectSlashItem: menu.accept,
       /** Moves the highlighted item (wrapping). False when closed or without items. */
@@ -332,9 +341,12 @@ type LooseCommands = Record<string, ((...args: unknown[]) => boolean) | undefine
 
 const commandsOf = (editor: AnyEditor) => editor.commands as unknown as LooseCommands
 
-/** An item running `editor.commands[name](...args)`; `run` returns what the command returned. */
-function commandItem(name: string, args: unknown[], item: Omit<SlashItem, 'run'>): SlashItem {
-  return { ...item, run: (editor) => commandsOf(editor)[name]?.(...args) === true }
+/**
+ * An item running the bound command `name(...args)` on the menu tr (`props.commands`), so the
+ * `/query` deletion and the command are one tr: when the command does not apply, nothing changes.
+ */
+function commandItem(name: string, args: unknown[], item: Omit<SlashItem, 'run' | 'command'>): SlashItem {
+  return { ...item, command: () => ({ commands }) => commands[name]?.(...args) === true }
 }
 
 /** Opens a file picker for images and hands the files to the image plugin's `upload` (its own undo steps). */
@@ -366,7 +378,7 @@ interface DefaultItem {
   args?: unknown[]
   /** Hidden when `editor.isActive(active)` (the selection is in one already: "turn into" semantics). */
   active?: string
-  item: Omit<SlashItem, 'run'>
+  item: Omit<SlashItem, 'run' | 'command'>
 }
 
 const DEFAULT_ITEMS = (defaultBlock: string): DefaultItem[] => [
@@ -425,6 +437,10 @@ const DEFAULT_ITEMS = (defaultBlock: string): DefaultItem[] => [
  * (`insertDivider`), Bulleted / Numbered / To-do list (`toggleBulletList` / `toggleOrderedList` /
  * `toggleTaskList`), Table (`insertTable`, 3×3 with a header row), Image (when the `image` plugin has
  * an `upload` option: a file picker) and Button (`insertButton`).
+ *
+ * Each item but Image is a `command` item: its command runs on the tr deleting the `/query` text, so
+ * when it does not apply after all, nothing is dispatched and the text stays. Image is imperative
+ * (`run`): it keeps the deletion and uploads later, in steps of its own.
  *
  * An item is listed only when its command exists and `editor.can()` runs it here (e.g. no Quote in a
  * list item's first paragraph, no block items in a toggle summary), and, for Quote and the lists, when

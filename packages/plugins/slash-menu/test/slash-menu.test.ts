@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createId,
+  mainRange,
   definePlugin,
   type AnyPlugin,
   type Command,
@@ -509,7 +510,8 @@ describe('slash menu: running an item', () => {
         id: 'keep',
         title: 'Keep',
         run: (editor) => {
-          kept = editor.dispatch
+          // Kept past `run` (bound: `dispatch` is a plain method again, no wrapper).
+          kept = editor.dispatch.bind(editor)
           return true
         },
       },
@@ -548,6 +550,73 @@ describe('slash menu: running an item', () => {
     expect(textOf(editor.state.doc)).toBe('')
     commands.undo!()
     expect(textOf(editor.state.doc)).toBe('/l')
+  })
+
+  it('a command item runs on the menu tr: one tr, one undo step; can() answers for it', () => {
+    const quote: SlashItem = {
+      id: 'quote',
+      title: 'Quote',
+      command: (range) => ({ commands, tr }) => {
+        expect(mainRange(tr.selection!)).toEqual({ anchor: range.start, focus: range.end })
+        return commands.toggleBlockquote!()
+      },
+    }
+    const never: SlashItem = { id: 'never', title: 'Never', command: () => () => false }
+    const { type, editor, commands } = setup(undefined, { items: [quote, never] })
+    type('/')
+    const can = editor.can() as unknown as Record<string, (...a: unknown[]) => boolean>
+    expect(can.selectSlashItem!(0)).toBe(true)
+    expect(can.selectSlashItem!(1)).toBe(false)
+    let trs = 0
+    editor.on('transaction', ({ tr }) => {
+      if (tr.docChanged) trs++
+    })
+    expect(commands.selectSlashItem!(1)).toBe(false)
+    expect(trs).toBe(0)
+    expect(textOf(editor.state.doc)).toBe('/')
+    expect(commands.selectSlashItem!(0)).toBe(true)
+    expect(trs).toBe(1)
+    expect(stripIds(editor.state.doc)).toEqual(stripIds(doc(el('blockquote', p(txt(''))))))
+    commands.undo!()
+    expect(stripIds(editor.state.doc)).toEqual(stripIds(doc(p(txt('/')))))
+  })
+
+  it('a throwing command item is reported and dispatches nothing', () => {
+    const bad: SlashItem = {
+      id: 'bad',
+      title: 'Bad',
+      command: () => () => {
+        throw new Error('nope')
+      },
+    }
+    const { type, key, editor, state } = setup(undefined, { items: [bad] })
+    type('/b')
+    key('Enter')
+    expect(textOf(editor.state.doc)).toBe('/b')
+    expect(state().open).toBe(true)
+    expect(errors.mock.calls.length).toBe(1)
+    errors.mockClear()
+  })
+
+  it('an imperative item dispatching several trs joins them all to the deletion step', () => {
+    const two: SlashItem = {
+      id: 'two',
+      title: 'Two',
+      run: (editor) => {
+        ;(editor as AnyEditor).commands.insertText('a')
+        ;(editor as AnyEditor).commands.insertText('b')
+        return true
+      },
+    }
+    const { type, key, editor, commands } = setup(undefined, { items: [two] })
+    type('/t')
+    key('Enter')
+    expect(textOf(editor.state.doc)).toBe('ab')
+    expect(Object.hasOwn(editor, 'dispatch')).toBe(false)
+    commands.undo!()
+    expect(textOf(editor.state.doc)).toBe('/t')
+    commands.undo!()
+    expect(textOf(editor.state.doc)).toBe('')
   })
 
   it('with several ranges the menu follows the main caret and the item acts there alone', () => {
@@ -697,6 +766,47 @@ describe('defaultSlashItems', () => {
     expect(textOf(t.editor.state.doc)).toBe('|')
     t.commands.undo!()
     expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(p(txt('/tog')))))
+  })
+
+  it('image (async, imperative) keeps the /query deletion as its own undo step and opens a file picker', () => {
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
+    const t = runDefault([image.configure({ upload: async () => 'https://x/y.png' })], 'image', 'ima')
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(p(txt('')))))
+    t.commands.undo!()
+    expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(p(txt('/ima')))))
+  })
+
+  it('a default item is one tr: the /query deletion and its command, dispatched once', () => {
+    const t = setup(undefined, { items: ({ editor }) => defaultSlashItems(editor) })
+    t.type('/quo')
+    const docTrs: Transaction[] = []
+    t.editor.on('transaction', ({ tr }) => {
+      if (tr.docChanged) docTrs.push(tr)
+    })
+    t.key('Enter')
+    expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(el('blockquote', p(txt(''))))))
+    expect(docTrs).toHaveLength(1)
+    expect(docTrs[0]!.meta.appendedTo).toBeUndefined()
+  })
+
+  it('a failing default item leaves /query, the menu open, and no redo entry', () => {
+    // Vetoes an empty quote only: `can()` (run while `/quo` is still there) lists Quote, the real run fails.
+    const veto = definePlugin({
+      name: 'noEmptyQuotes',
+      filterTransaction: (tr) => !tr.doc.children.some((b) => b.type === 'blockquote' && textOf(b) === ''),
+    })
+    const t = setup(undefined, { items: ({ editor }) => defaultSlashItems(editor) }, [veto])
+    t.type('/quo')
+    expect(ids(t.state().items)).toEqual(['blockquote'])
+    expect(t.key('Enter').defaultPrevented).toBe(true)
+    expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(p(txt('/quo')))))
+    expect(t.editor.state.selection).toEqual(sel([0, 0], 4))
+    expect(t.state().open).toBe(true)
+    expect(t.commands.selectSlashItem!(0)).toBe(false)
+    expect((t.editor.can() as unknown as Record<string, () => boolean>).redo!()).toBe(false)
+    t.commands.undo!()
+    expect(stripIds(t.editor.state.doc)).toEqual(stripIds(doc(p(txt('')))))
   })
 
   it('divider and button are referenced by name, guarded by can()', () => {
