@@ -125,6 +125,36 @@ test('typing at the end of a link does not extend it', async ({ page }) => {
   ])
 })
 
+test('Mod-b at the end of a link, then typing: bold text after the link, not in it', async ({ page }) => {
+  await openLinks(page)
+  await setCaret(page, [0, 1], 13)
+  await page.keyboard.press('ControlOrMeta+b')
+  await page.keyboard.type('!!')
+  await expect.poll(() => inline(page)).toEqual([
+    'Read the ',
+    '[documentation](https://example.com/docs)',
+    '!!',
+    ' or write to ',
+    '[the team](mailto:team@example.com)',
+    '.',
+  ])
+  const typed = ((await getDoc(page)).children[0] as ElementNode).children![2] as TextNode
+  expect(typed.marks.map((m) => m.type)).toEqual(['bold'])
+})
+
+test('a plain-text paste at the end of a link does not extend it', async ({ page }) => {
+  await openLinks(page)
+  await setCaret(page, [0, 1], 13)
+  await pastePlain(page, 'pasted')
+  await expect.poll(() => inline(page)).toEqual([
+    'Read the ',
+    '[documentation](https://example.com/docs)',
+    'pasted or write to ',
+    '[the team](mailto:team@example.com)',
+    '.',
+  ])
+})
+
 test('a URL typed before a space becomes a link; undo keeps the text', async ({ page }) => {
   await openLinks(page)
   await setCaret(page, [1, 0], SECOND[0]!.length)

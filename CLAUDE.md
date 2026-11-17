@@ -42,7 +42,7 @@ Longer docs:
   - `ranges.ts`: `forEachRange`, `RangeStep`, `flagSwallowed`, `mapRun`.
   - `text.ts`: text editing, following the `runStep` pattern.
   - `placement.ts`: where a block goes (`placeBlock`, `insertAbove(Node)`, `acceptsAt`, `fitsWith`, `defaultNodeAt`, `wrapToFit`).
-  - `marks.ts`: marks (`allHaveMark` decides toggle direction and `isActive`).
+  - `marks.ts`: marks (`allHaveMark` decides toggle direction and `isActive`; `marksAtPoint` applies non-inclusive marks when given the registry).
   - `fragment.ts`: fragments, paste, inline and block inserts.
   - `structure.ts`: `wrap`, `lift`, `setBlockType`, `split`, `join` and their `can*` checks (valid or no ops).
   - `slice.ts`: `Slice`, `getSlice`, `insertSlice` (the schema fitter).
@@ -52,6 +52,7 @@ Longer docs:
 - `normalize.ts`: normalization rules. The content rule applies the schema at every depth (touched nodes only); rule 8 strips the marks and inline nodes a textblock does not allow; rule 11 splits inline blocks at `\n`.
 - `core-plugin.ts`: default intents (typing, paste, delete) and core commands.
 - `content/clipboard.ts`: clipboard parse and serialize (`parseSliceFromClipboard`; the JSON flavor carries open depths).
+- `content/url.ts`: `safeUrl` / `urlScheme` / `normalizeUrlScheme`, the one URL scheme policy (plugins never copy it).
 - `view/`: the DOM view: `renderer`, `dom-selection`, `input` (keydown, beforeinput, the WebKit delete fallback), `composition` (IME), `mutation`, `clipboard` events, `drop`, `node-select`, `decorations`.
 
 ## Invariants (do not break)
