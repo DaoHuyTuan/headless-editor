@@ -39,8 +39,8 @@ const pluginOptions = {
 - HTML: `<span data-penline-tag data-id data-color>#label</span>`, parsed back from the same span. Plain text
   (the `text/plain` clipboard flavor, a code block): `#label`. Always `#`, whatever the `trigger` (an input setting).
 - `#` at a line start is not a heading shortcut: no penline plugin has a `# ` input rule.
-- With `@penline/mention` (`@`) or a slash menu (`/`): the core does not arbitrate between suggestion plugins, but
-  they never open together, since a trigger only counts at the start of the word before the caret.
+- With `@penline/mention` (`@`) or a slash menu (`/`): one suggestion popup is open at a time (`defineSuggestion`'s
+  arbitration in `@penline/core`), even with a shared trigger, and a trigger dismissed in one does not open another.
 - View: `data-penline-tag`, `data-color`, `data-selected`; a CSS color is also set as `--penline-tag-color`.
   Popup: `data-penline-tag-suggestion`, `data-open`, `data-placement`, `data-selected`, `data-create`.
 

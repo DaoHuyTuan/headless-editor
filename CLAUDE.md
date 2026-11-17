@@ -51,7 +51,7 @@ Longer docs:
 - `history.ts`: undo/redo, grouping, rebase, and folding normalization ops.
 - `normalize.ts`: normalization rules. The content rule applies the schema at every depth (touched nodes only); rule 8 strips the marks and inline nodes a textblock does not allow; rule 11 splits inline blocks at `\n`.
 - `core-plugin.ts`: default intents (typing, paste, delete) and core commands.
-- `suggestion.ts`: `findTrigger`; `defineSuggestion` (the popup state machine behind mention, tag and slash-menu: state, keys, Enter policy, async results, per-editor arbitration), `replaceAtTriggers`, `getSuggestion`. The React side is `useSuggestion` / `SuggestionParts` in `packages/react/src/suggestion.tsx`.
+- `suggestion.ts`: `findTrigger`; `defineSuggestion` (the popup state machine behind mention, tag and slash-menu: state, keys, Enter policy, async results, per-editor arbitration), `replaceAtTriggers`, `getSuggestion`. The React side is `useSuggestionPopup` / `SuggestionPopupParts` in `packages/react/src/suggestion.tsx`.
 - `content/clipboard.ts`: clipboard parse and serialize (`parseSliceFromClipboard`; the JSON flavor carries open depths).
 - `view/`: the DOM view: `renderer`, `dom-selection`, `input` (keydown, beforeinput, the WebKit delete fallback), `composition` (IME), `mutation`, `clipboard` events, `drop`, `node-select`, `decorations`.
 

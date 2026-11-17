@@ -427,6 +427,8 @@ A popup opened by a trigger (`@` mention, `#` tag, `/` menu) is plugin state plu
 
 ```ts
 const s: Suggestion<User> = defineSuggestion<User, never, MyOptions>({
+  // The names the plugin gives the factories below; keys and views run these commands.
+  commands: { accept: 'acceptPopup', move: 'movePopup', close: 'closePopup' },
   char: (options) => options.trigger,
   items: (ctx, query, { signal }) => fetchUsers(query, signal), // an array, or a promise
   isItem: isUser,
@@ -453,8 +455,8 @@ export const myMention = definePlugin({
 - `select(ctx, tr, entry, state)` applies an entry (`{ type: 'item', item }` or `{ type: 'extra', extra }`) on the command's tr. The same tr closes the popup. `insertNode(ctx, tr, build, closeMeta?)` is the usual select: it replaces the trigger with an inline node plus a space, at every caret holding the same trigger and query. `replaceAtTriggers(tr, { char, query }, build)` is the lower-level multi-range step.
 - Keys: Escape closes and dismisses the trigger. ArrowUp and ArrowDown move the highlight. `tab: true` lets Tab accept. `enter: 'always'` (the default) accepts with entries, swallows Enter while pending and leaves it to the editor when the query resolved with no entry. `enter: 'highlighted'` accepts only a highlighted entry of a resolved, non-empty query (tag).
 - `openOn: 'typing'` opens only on a typed trigger (`insertText` / `insertCompositionText`, not `insertFrom*`). `closeOnHistory` closes on undo and redo. `allowedAt(ctx, match, doc)` refuses positions; by default a plugin with an inline node opens only where its node is allowed, and any other plugin only outside text-only blocks.
-- Arbitration: only one suggestion popup is open per editor. A popup does not open while another one is open. When one closes because its trigger is gone, the others refresh in the same change. Keys go to the open one only.
-- Wrap a spec member to add to it: `onUpdate: (ctx, e) => { mine(ctx, e); s.spec.onUpdate(ctx, e) }`. `getSuggestion(editor, name)` runs `accept` / `move` / `close` from a view; `useSuggestion` in `@penline/react` does this for you.
+- Arbitration: only one suggestion popup is open per editor. A popup does not open while another one is open. When one closes because its trigger is gone, the others refresh in the same change. Keys go to the open one only. A trigger dismissed by one suggestion is dismissed for all (two plugins may share a trigger). Any committed tr that closes the popup or changes its query aborts the pending request's `signal`.
+- Wrap a spec member to add to it: `onUpdate: (ctx, e) => { mine(ctx, e); s.spec.onUpdate(ctx, e) }`. `getSuggestion(editor, name)` runs `accept` / `move` / `close` from a view; `useSuggestionPopup` in `@penline/react` does this for you. Both run the plugin's own commands named in `config.commands` (`ctx.commands[name]`), so an `extend` override of one applies to keys and views.
 
 ---
 
