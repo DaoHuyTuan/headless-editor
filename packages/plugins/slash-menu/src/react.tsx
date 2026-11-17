@@ -1,12 +1,16 @@
-import { createContext, useContext, useEffect, useId, useReducer, type ComponentType, type MouseEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import type { ComponentType, MouseEvent, ReactNode } from 'react'
 import type { AnyPlugin, Editor } from '@penline/core'
-import { dataAttrs, resolveParts, usePluginState, type ViewCustomization } from '@penline/react'
-import { slashMenu, type SlashItem, type SlashMenuState } from './index'
+import {
+  resolveParts,
+  SuggestionParts,
+  useSuggestion,
+  useSuggestionContext,
+  type SuggestionApi,
+  type ViewCustomization,
+} from '@penline/react'
+import { slashMenu, type SlashItem } from './index'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
-/** The slash menu commands, reached on an editor typed with any plugin list (the plugin name is `slashMenu`). */
-type SlashEditor = Editor<readonly [typeof slashMenu]>
 
 /** @experimental */
 export interface SlashMenuGroup {
@@ -43,100 +47,31 @@ export interface SlashMenuApi {
   }
 }
 
-function groupsOf(items: readonly SlashItem[]): SlashMenuGroup[] {
-  const groups: SlashMenuGroup[] = []
-  items.forEach((item, index) => {
-    const label = typeof item.group === 'string' ? item.group : undefined
-    const last = groups[groups.length - 1]
-    if (last && last.label === label) last.items.push({ item, index })
-    else groups.push({ label, items: [{ item, index }] })
-  })
-  return groups
-}
+/** The full API: `@penline/react`'s, with the listbox always named. */
+type FullApi = SuggestionApi<SlashItem> & SlashMenuApi
+
+const groupOf = (item: SlashItem) => (typeof item.group === 'string' ? item.group : undefined)
 
 /**
- * The slash menu's behaviour for an editor that has the slash menu plugin. Re-renders on its plugin
- * state changes, and while open on any scroll or window resize, so `coords` follow the trigger. While
- * open the editor root gets `aria-controls` (the list) and, while an option is highlighted,
- * `aria-activedescendant`. Item `mousedown` selects and prevents its default, so the editor keeps the
- * focus (a blur would close the menu).
+ * The slash menu's behaviour: `useSuggestion` of `@penline/react` for the slash menu plugin, its items
+ * grouped by `SlashItem.group`. Re-renders on its plugin state changes, and while open on any scroll
+ * or window resize, so `coords` follow the trigger. While open the editor root gets `aria-expanded`,
+ * `aria-haspopup`, `aria-autocomplete`, `aria-controls` (the list) and, while an option is
+ * highlighted, `aria-activedescendant`; the highlighted option is scrolled into view. Item
+ * `mousedown` selects and prevents its default, so the editor keeps the focus (a blur would close the
+ * menu).
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
 export function useSlashMenu(editor: AnyEditor, { ariaLabel = 'Commands' }: { ariaLabel?: string } = {}): SlashMenuApi {
-  const st: SlashMenuState = usePluginState(editor, slashMenu)
-  const [, reposition] = useReducer((n: number) => n + 1, 0)
-  const listId = useId()
-  const optionId = (i: number) => `${listId}-option-${i}`
-  const groupLabelId = (g: number) => `${listId}-group-${g}`
-  const active = st.open && st.items.length > 0 ? optionId(st.index) : null
-  useEffect(() => {
-    if (!st.open || typeof window === 'undefined') return
-    // Capture: scroll events don't bubble, and a scrolling ancestor of the editor moves it too.
-    window.addEventListener('scroll', reposition, true)
-    window.addEventListener('resize', reposition)
-    return () => {
-      window.removeEventListener('scroll', reposition, true)
-      window.removeEventListener('resize', reposition)
-    }
-  }, [st.open])
-  useEffect(() => {
-    const root = editor.view?.root
-    if (!root || !st.open) return
-    root.setAttribute('aria-controls', listId)
-    if (active) root.setAttribute('aria-activedescendant', active)
-    return () => {
-      root.removeAttribute('aria-controls')
-      root.removeAttribute('aria-activedescendant')
-    }
-  }, [editor, listId, st.open, active])
-  // Keep the highlighted option visible in a scrolling popup (after the render that moved it).
-  useEffect(() => {
-    if (!active || typeof document === 'undefined') return
-    const option = document.getElementById(active)
-    if (option && typeof option.scrollIntoView === 'function') option.scrollIntoView({ block: 'nearest' })
-  }, [active])
-  const commands = (editor as unknown as SlashEditor).commands
-  const select = (i: number) => {
-    if (st.items[i]) commands.selectSlashItem(i)
-  }
-  const groups = groupsOf(st.items)
-  return {
-    open: st.open,
-    query: st.query,
-    items: st.items,
-    groups,
-    index: st.index,
-    coords: st.open && st.range ? editor.coordsAt(st.range.start) : null,
-    select,
-    close: () => {
-      commands.closeSlashMenu()
-    },
-    listProps: { role: 'listbox', id: listId, 'aria-label': ariaLabel },
-    groupProps: (g) => ({ role: 'group', ...(groups[g]?.label !== undefined ? { 'aria-labelledby': groupLabelId(g) } : {}) }),
-    groupLabelId,
-    itemProps: (i) => ({
-      role: 'option',
-      id: optionId(i),
-      'aria-selected': i === st.index,
-      ...dataAttrs({ selected: i === st.index }),
-      onMouseDown: (e) => {
-        e.preventDefault()
-        select(i)
-      },
-    }),
-  }
+  return useSuggestion(editor, slashMenu, { ariaLabel, groupOf }) as FullApi
 }
-
-const SlashMenuContext = createContext<SlashMenuApi | null>(null)
 
 /**
  * The `SlashMenuApi` provided by `SlashMenuParts.Popup`, for replacement parts.
  * @experimental Level 3 customization API; may change after M3 without a deprecation cycle.
  */
 export function useSlashMenuContext(): SlashMenuApi {
-  const value = useContext(SlashMenuContext)
-  if (!value) throw new Error('@penline/slash-menu: SlashMenu parts must be rendered inside <SlashMenuParts.Popup>')
-  return value
+  return useSuggestionContext<FullApi>('@penline/slash-menu: SlashMenu parts must be rendered inside <SlashMenuParts.Popup>')
 }
 
 /** @experimental */
@@ -159,9 +94,10 @@ export interface SlashMenuItemProps extends SlashMenuPartProps {
 }
 
 /**
- * The parts of the slash menu. `Popup` renders (while open and positioned) a
- * `<div data-penline-slash-menu data-open>` with `position: fixed` below the trigger, through a portal
- * to `document.body` (its `mousedown` default is prevented, so pressing on it keeps the focus in the
+ * The parts of the slash menu (`SuggestionParts` of `@penline/react`). `Popup` renders (while open and
+ * positioned) a `<div data-penline-slash-menu data-open data-placement>` with `position: fixed` below
+ * the trigger (above it when it would overflow the viewport bottom), through a portal to
+ * `document.body` (its `mousedown` default is prevented, so pressing on it keeps the focus in the
  * editor), and provides the `SlashMenuApi` to `List` (`role="listbox"`), `Group` (`role="group"`,
  * labelled by its label element), `Item` (`role="option"`, `aria-selected`, `data-selected`) and
  * `Empty` (`data-part="empty"`, shown when nothing matches).
@@ -169,57 +105,16 @@ export interface SlashMenuItemProps extends SlashMenuPartProps {
  */
 export const SlashMenuParts = {
   Popup({ value, className, children }: SlashMenuPartProps & { value: SlashMenuApi }) {
-    if (!value.open || !value.coords || typeof document === 'undefined') return null
-    return createPortal(
-      <SlashMenuContext.Provider value={value}>
-        <div
-          data-penline-slash-menu=""
-          {...dataAttrs({ open: value.open })}
-          className={className}
-          style={{ position: 'fixed', left: value.coords.left, top: value.coords.bottom }}
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          {children}
-        </div>
-      </SlashMenuContext.Provider>,
-      document.body,
-    )
-  },
-  List({ className, children }: SlashMenuPartProps) {
     return (
-      <div {...useSlashMenuContext().listProps} className={className}>
+      <SuggestionParts.Popup value={value as FullApi} attr="data-penline-slash-menu" className={className}>
         {children}
-      </div>
+      </SuggestionParts.Popup>
     )
   },
-  Group({ group, className, labelClassName, children }: SlashMenuGroupProps) {
-    const api = useSlashMenuContext()
-    const label = api.groups[group]?.label
-    return (
-      <div {...api.groupProps(group)} className={className}>
-        {label !== undefined && (
-          <div id={api.groupLabelId(group)} data-part="group-label" className={labelClassName}>
-            {label}
-          </div>
-        )}
-        {children}
-      </div>
-    )
-  },
-  Item({ index, className, children }: SlashMenuItemProps) {
-    return (
-      <div {...useSlashMenuContext().itemProps(index)} className={className}>
-        {children}
-      </div>
-    )
-  },
-  Empty({ className, children }: SlashMenuPartProps) {
-    return (
-      <div data-part="empty" className={className}>
-        {children}
-      </div>
-    )
-  },
+  List: SuggestionParts.List as ComponentType<SlashMenuPartProps>,
+  Group: SuggestionParts.Group as ComponentType<SlashMenuGroupProps>,
+  Item: SuggestionParts.Item as ComponentType<SlashMenuItemProps>,
+  Empty: SuggestionParts.Empty as ComponentType<SlashMenuPartProps>,
 }
 
 type Parts = {
@@ -263,12 +158,13 @@ function DefaultItemContent({ item }: { item: SlashItem }) {
 
 /**
  * Default popup of the slash menu plugin; render it once next to `EditorContent`. Stable attributes:
- * `data-penline-slash-menu` and `data-open` on the popup, `data-selected` on the highlighted option,
- * `data-part` on the group label (`group-label`), the item content (`icon`, `title`, `description`)
- * and the empty message (`empty`). `parts` / `classNames` keys: `popup` (`classNames.root` too),
- * `list`, `group`, `item`, `empty`; `classNames.groupLabel` classes the group labels. Hiding the
- * popup part (`parts: { popup: false }`) renders nothing. A visually hidden, always-mounted live
- * region (`data-penline-slash-menu-status`, `role="status"`) announces `emptyLabel` when nothing matches.
+ * `data-penline-slash-menu`, `data-open` and `data-placement` on the popup, `data-selected` on the
+ * highlighted option, `data-part` on the group label (`group-label`), the item content (`icon`,
+ * `title`, `description`) and the empty message (`empty`). `parts` / `classNames` keys: `popup`
+ * (`classNames.root` too), `list`, `group`, `item`, `empty`; `classNames.groupLabel` classes the
+ * group labels. Hiding the popup part (`parts: { popup: false }`) renders nothing. A visually hidden,
+ * always-mounted live region (`data-penline-slash-menu-status`, `role="status"`) announces
+ * `emptyLabel` when nothing matches.
  */
 export function SlashMenu({ editor, renderItem, emptyLabel = 'No results', ariaLabel, parts, classNames }: SlashMenuProps) {
   const api = useSlashMenu(editor, { ariaLabel })
@@ -311,21 +207,9 @@ export function SlashMenu({ editor, renderItem, emptyLabel = 'No results', ariaL
         {body}
       </P.popup>
       {/* Always mounted, so screen readers announce "No results" when it appears in it. */}
-      <div data-penline-slash-menu-status="" role="status" aria-live="polite" style={VISUALLY_HIDDEN}>
+      <SuggestionParts.Status attr="data-penline-slash-menu-status">
         {api.open && api.items.length === 0 ? emptyLabel : null}
-      </div>
+      </SuggestionParts.Status>
     </>
   )
 }
-
-const VISUALLY_HIDDEN = {
-  position: 'absolute',
-  width: 1,
-  height: 1,
-  margin: -1,
-  padding: 0,
-  overflow: 'hidden',
-  clip: 'rect(0 0 0 0)',
-  whiteSpace: 'nowrap',
-  border: 0,
-} as const

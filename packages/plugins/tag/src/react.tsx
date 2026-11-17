@@ -1,12 +1,17 @@
-import { createContext, useContext, useEffect, useId, useReducer, type ComponentType, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { createContext, useContext, type ComponentType, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AnyPlugin, Editor, NodeViewPropsOf } from '@penline/core'
-import { dataAttrs, resolveParts, usePluginState, type ViewCustomization } from '@penline/react'
-import { entryCount, tag, TAG_COLORS, tagData, type TagItem, type TagState } from './index'
+import {
+  dataAttrs,
+  resolveParts,
+  SuggestionParts as Parts,
+  useSuggestion,
+  useSuggestionContext as useContextOf,
+  type SuggestionApi as GenericApi,
+  type ViewCustomization,
+} from '@penline/react'
+import { tag, TAG_COLORS, tagData, type TagItem } from './index'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
-/** The tag commands, reached on an editor typed with any plugin list (the plugin name is `tag`). */
-type TagEditor = Editor<readonly [typeof tag]>
 
 // ---------------------------------------------------------------------------------------------
 // Tag view
@@ -124,76 +129,33 @@ export interface TagSuggestionApi {
   }
 }
 
+/** The full API: `@penline/react`'s with tag entries and `data-create` on the create entry. */
+type FullApi = Omit<GenericApi<TagItem, string>, 'entries' | 'itemProps'> & TagSuggestionApi
+
 /**
- * The tag suggestion popup's behaviour, as mention's `useSuggestion`: re-renders on tag plugin state
- * changes and, while open, on scroll and resize; sets `aria-controls` / `aria-activedescendant` on the
- * editor root; item `mousedown` selects and prevents its default (the editor keeps the focus).
+ * The tag suggestion popup's behaviour: `useSuggestion` of `@penline/react` for the `tag` plugin
+ * (re-renders on tag plugin state changes and, while open, on scroll and resize; sets
+ * `aria-expanded`, `aria-haspopup`, `aria-autocomplete`, `aria-controls` / `aria-activedescendant` on
+ * the editor root while open; item `mousedown` selects and prevents its default, so the editor keeps
+ * the focus), with the create entry as a `TagEntry` and `data-create` on its option.
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
 export function useTagSuggestion(editor: AnyEditor): TagSuggestionApi {
-  const st: TagState = usePluginState(editor, tag)
-  const [, reposition] = useReducer((n: number) => n + 1, 0)
-  const listId = useId()
-  const optionId = (i: number) => `${listId}-option-${i}`
-  const entries: TagEntry[] = st.items.map((item) => ({ type: 'item', item }))
-  if (st.create !== null) entries.push({ type: 'create', label: st.create })
-  // -1: nothing highlighted (the create entry alone), so no active descendant.
-  const active = st.open && st.index >= 0 && st.index < entryCount(st) ? optionId(st.index) : null
-  useEffect(() => {
-    if (!st.open || typeof window === 'undefined') return
-    window.addEventListener('scroll', reposition, true)
-    window.addEventListener('resize', reposition)
-    return () => {
-      window.removeEventListener('scroll', reposition, true)
-      window.removeEventListener('resize', reposition)
-    }
-  }, [st.open])
-  useEffect(() => {
-    const root = editor.view?.root
-    if (!root || !active) return
-    root.setAttribute('aria-controls', listId)
-    root.setAttribute('aria-activedescendant', active)
-    return () => {
-      root.removeAttribute('aria-controls')
-      root.removeAttribute('aria-activedescendant')
-    }
-  }, [editor, listId, active])
-  const commands = (editor as unknown as TagEditor).commands
-  const select = (i: number) => {
-    const entry = entries[i]
-    if (entry?.type === 'item') commands.insertTag(entry.item)
-    else if (entry?.type === 'create') commands.createTag(entry.label)
-  }
-  return {
-    open: st.open,
+  const api = useSuggestion(editor, tag)
+  const entries: TagEntry[] = api.entries.map((e) =>
+    e.type === 'item' ? { type: 'item', item: e.item } : { type: 'create', label: e.extra },
+  )
+  const full: FullApi = {
+    ...api,
     entries,
-    index: st.index,
-    coords: st.open && st.range ? editor.coordsAt(st.range.start) : null,
-    select,
-    close: () => {
-      commands.closeSuggestion()
-    },
-    listProps: { role: 'listbox', id: listId },
-    itemProps: (i) => ({
-      role: 'option',
-      id: optionId(i),
-      'aria-selected': i === st.index,
-      ...dataAttrs({ selected: i === st.index, create: entries[i]?.type === 'create' }),
-      onMouseDown: (e) => {
-        e.preventDefault()
-        select(i)
-      },
-    }),
+    itemProps: (i) => ({ ...api.itemProps(i), ...dataAttrs({ create: entries[i]?.type === 'create' }) }),
   }
+  return full
 }
-
-const SuggestionContext = createContext<TagSuggestionApi | null>(null)
 
 /** The `TagSuggestionApi` provided by `TagSuggestionParts.Popup`, for replacement parts. @experimental */
 export function useTagSuggestionContext(): TagSuggestionApi {
-  const value = useContext(SuggestionContext)
-  if (!value) throw new Error('@penline/tag: suggestion parts must be rendered inside <TagSuggestionParts.Popup>')
-  return value
+  return useContextOf<FullApi>('@penline/tag: suggestion parts must be rendered inside <TagSuggestionParts.Popup>')
 }
 
 /** @experimental */
@@ -208,42 +170,34 @@ export interface TagSuggestionItemProps extends TagSuggestionPartProps {
 }
 
 /**
- * The parts of the tag suggestion popup. `Popup` renders (while open and positioned) a
- * `<div data-penline-tag-suggestion data-open>` with `position: fixed` below the trigger, through a
+ * The parts of the tag suggestion popup (`SuggestionParts` of `@penline/react`). `Popup` renders
+ * (while open and positioned) a `<div data-penline-tag-suggestion data-open data-placement>` with
+ * `position: fixed` below the trigger (above it when it would overflow the viewport bottom), through a
  * portal to `document.body` (its `mousedown` default is prevented), and provides the API to `List`
- * (`role="listbox"`) and `Item` (`role="option"`, `aria-selected`, `data-selected`, `data-create`).
+ * (`<ul role="listbox">`) and `Item` (`<li role="option">`, `aria-selected`, `data-selected`,
+ * `data-create`).
  * @experimental Level 3 customization API; may change after M3 without a deprecation cycle.
  */
 export const TagSuggestionParts = {
   Popup({ value, className, children }: TagSuggestionPartProps & { value: TagSuggestionApi }) {
-    if (!value.open || !value.coords || typeof document === 'undefined') return null
-    return createPortal(
-      <SuggestionContext.Provider value={value}>
-        <div
-          data-penline-tag-suggestion=""
-          {...dataAttrs({ open: value.open })}
-          className={className}
-          style={{ position: 'fixed', left: value.coords.left, top: value.coords.bottom }}
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          {children}
-        </div>
-      </SuggestionContext.Provider>,
-      document.body,
+    return (
+      <Parts.Popup value={value as FullApi} attr="data-penline-tag-suggestion" className={className}>
+        {children}
+      </Parts.Popup>
     )
   },
   List({ className, children }: TagSuggestionPartProps) {
     return (
-      <ul {...useTagSuggestionContext().listProps} className={className}>
+      <Parts.List as="ul" className={className}>
         {children}
-      </ul>
+      </Parts.List>
     )
   },
   Item({ index, className, children }: TagSuggestionItemProps) {
     return (
-      <li {...useTagSuggestionContext().itemProps(index)} className={className}>
+      <Parts.Item as="li" index={index} className={className}>
         {children}
-      </li>
+      </Parts.Item>
     )
   },
 }
@@ -267,9 +221,9 @@ const joinClass = (...names: (string | undefined)[]) => names.filter(Boolean).jo
 /**
  * Default suggestion popup of the tag plugin; render it once next to `EditorContent` (next to
  * `MentionSuggestion` if both plugins are used: at most one of them is open at a time). Stable
- * attributes: `data-penline-tag-suggestion` and `data-open` on the popup, `data-selected` on the
- * highlighted item, `data-create` on the create entry. `classNames.root` and `classNames.popup` both
- * apply to the popup. `parts: { popup: false }` renders nothing.
+ * attributes: `data-penline-tag-suggestion`, `data-open` and `data-placement` on the popup,
+ * `data-selected` on the highlighted item, `data-create` on the create entry. `classNames.root` and
+ * `classNames.popup` both apply to the popup. `parts: { popup: false }` renders nothing.
  */
 export function TagSuggestion({ editor, renderItem, renderCreate, parts, classNames }: TagSuggestionProps) {
   const api = useTagSuggestion(editor)

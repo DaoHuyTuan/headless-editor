@@ -8,5 +8,18 @@ export { createPortalStore, toNodeViewFactory } from './node-views'
 export type { ReactNodeView, ReactNodeViewSpec, PortalEntry, PortalStore } from './node-views'
 export { NodeContent } from './node-content'
 export type { NodeContentProps } from './node-content'
+export { useSuggestion, useSuggestionContext, SuggestionParts } from './suggestion'
+export type {
+  SuggestionApi,
+  SuggestionGroup,
+  SuggestionGroupProps,
+  SuggestionItemProps,
+  SuggestionListProps,
+  SuggestionPartProps,
+  SuggestionPartsApi,
+  SuggestionPopupProps,
+  SuggestionStatusProps,
+  UseSuggestionOptions,
+} from './suggestion'
 export { resolveParts, dataAttrs } from './customization'
 export type { PartsOverride, ResolvedParts, ViewCustomization } from './customization'

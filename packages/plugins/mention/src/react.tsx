@@ -1,12 +1,18 @@
-import { createContext, useContext, useEffect, useId, useReducer, type ComponentType, type MouseEvent, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import { createContext, useContext, type ComponentType, type MouseEvent, type ReactNode } from 'react'
 import type { AnyPlugin, Editor, NodeViewPropsOf } from '@penline/core'
-import { dataAttrs, resolveParts, useEditorState, usePluginState, type ViewCustomization } from '@penline/react'
-import { mention, type MentionState, type User } from './index'
+import {
+  dataAttrs,
+  resolveParts,
+  SuggestionParts as Parts,
+  useEditorState,
+  useSuggestion as useSuggestionOf,
+  useSuggestionContext as useContextOf,
+  type SuggestionApi as GenericApi,
+  type ViewCustomization,
+} from '@penline/react'
+import { mention, type User } from './index'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
-/** The mention commands, reached on an editor typed with any plugin list (the plugin name is `mention`). */
-type MentionEditor = Editor<readonly [typeof mention]>
 
 /** Same own keys with `Object.is`-equal values: a re-fetched, unchanged user. */
 function sameUser(a: User | undefined, b: User | undefined): boolean {
@@ -139,77 +145,27 @@ export interface SuggestionApi {
 }
 
 /**
- * The suggestion popup's behaviour for an editor that has the mention plugin. Re-renders on mention
- * plugin state changes, and while open on any scroll (of the page or a scrolling ancestor) or window
- * resize, so `coords` follow the trigger. While open, the editor root gets `aria-controls` (the list)
- * and `aria-activedescendant` (the highlighted option). Item `mousedown` selects and prevents its
- * default, so the editor keeps the focus (a blur would close the popup).
+ * The suggestion popup's behaviour for an editor that has the mention plugin: `useSuggestion` of
+ * `@penline/react` for the `mention` plugin (the full `SuggestionApi` of `@penline/react`, typed here
+ * as the mention API). Re-renders on mention plugin state changes, and while open on any scroll or
+ * window resize, so `coords` follow the trigger. While open, the editor root gets `aria-expanded`,
+ * `aria-haspopup`, `aria-autocomplete`, `aria-controls` (the list) and `aria-activedescendant` (the
+ * highlighted option). Item `mousedown` selects and prevents its default, so the editor keeps the
+ * focus (a blur would close the popup).
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
 export function useSuggestion(editor: AnyEditor): SuggestionApi {
-  const st: MentionState = usePluginState(editor, mention)
-  const [, reposition] = useReducer((n: number) => n + 1, 0)
-  const listId = useId()
-  const optionId = (i: number) => `${listId}-option-${i}`
-  const active = st.open && st.items.length > 0 ? optionId(st.index) : null
-  useEffect(() => {
-    if (!st.open || typeof window === 'undefined') return
-    // Capture: scroll events don't bubble, and a scrolling ancestor of the editor moves it too.
-    window.addEventListener('scroll', reposition, true)
-    window.addEventListener('resize', reposition)
-    return () => {
-      window.removeEventListener('scroll', reposition, true)
-      window.removeEventListener('resize', reposition)
-    }
-  }, [st.open])
-  useEffect(() => {
-    const root = editor.view?.root
-    if (!root || !active) return
-    root.setAttribute('aria-controls', listId)
-    root.setAttribute('aria-activedescendant', active)
-    return () => {
-      root.removeAttribute('aria-controls')
-      root.removeAttribute('aria-activedescendant')
-    }
-  }, [editor, listId, active])
-  const commands = (editor as unknown as MentionEditor).commands
-  const select = (i: number) => {
-    const user = st.items[i]
-    if (user) commands.insertMention(user)
-  }
-  return {
-    open: st.open,
-    items: st.items,
-    index: st.index,
-    coords: st.open && st.range ? editor.coordsAt(st.range.start) : null,
-    select,
-    close: () => {
-      commands.closeSuggestion()
-    },
-    listProps: { role: 'listbox', id: listId },
-    itemProps: (i) => ({
-      role: 'option',
-      id: optionId(i),
-      'aria-selected': i === st.index,
-      ...dataAttrs({ selected: i === st.index }),
-      onMouseDown: (e) => {
-        e.preventDefault()
-        select(i)
-      },
-    }),
-  }
+  return useSuggestionOf(editor, mention)
 }
-
-const SuggestionContext = createContext<SuggestionApi | null>(null)
 
 /**
  * The `SuggestionApi` provided by `Suggestion.Popup`, for replacement parts.
  * @experimental Level 3 customization API; may change after M3 without a deprecation cycle.
  */
 export function useSuggestionContext(): SuggestionApi {
-  const value = useContext(SuggestionContext)
-  if (!value) throw new Error('@penline/mention: Suggestion parts must be rendered inside <Suggestion.Popup>')
-  return value
+  return useContextOf<SuggestionApi & GenericApi<User>>(
+    '@penline/mention: Suggestion parts must be rendered inside <Suggestion.Popup>',
+  )
 }
 
 /** @experimental */
@@ -224,45 +180,34 @@ export interface SuggestionItemProps extends SuggestionPartProps {
 }
 
 /**
- * The parts of the suggestion popup. `Popup` renders (while open and positioned) a
- * `<div data-penline-mention-suggestion data-open>` with `position: fixed` below the trigger (its `mousedown`
- * default is prevented, so pressing anywhere on it keeps the focus in the editor), through a
- * portal to `document.body`, and provides the `SuggestionApi` to `List` (`role="listbox"`) and
- * `Item` (`role="option"`, `aria-selected`, `data-selected`).
+ * The parts of the suggestion popup (`SuggestionParts` of `@penline/react`). `Popup` renders (while
+ * open and positioned) a `<div data-penline-mention-suggestion data-open data-placement>` with
+ * `position: fixed` below the trigger (above it when it would overflow the viewport bottom; its
+ * `mousedown` default is prevented, so pressing anywhere on it keeps the focus in the editor),
+ * through a portal to `document.body`, and provides the `SuggestionApi` to `List` (`<ul
+ * role="listbox">`) and `Item` (`<li role="option">`, `aria-selected`, `data-selected`).
  * @experimental Level 3 customization API; may change after M3 without a deprecation cycle.
  */
 export const Suggestion = {
   Popup({ value, className, children }: SuggestionPartProps & { value: SuggestionApi }) {
-    if (!value.open || !value.coords || typeof document === 'undefined') return null
-    return createPortal(
-      <SuggestionContext.Provider value={value}>
-        <div
-          data-penline-mention-suggestion=""
-          {...dataAttrs({ open: value.open })}
-          className={className}
-          style={{ position: 'fixed', left: value.coords.left, top: value.coords.bottom }}
-          // A press anywhere on the popup (padding, scrollbar, not only an item) must not blur the
-          // editor: a blur closes the popup.
-          onMouseDown={(e) => e.preventDefault()}
-        >
-          {children}
-        </div>
-      </SuggestionContext.Provider>,
-      document.body,
+    return (
+      <Parts.Popup value={value as GenericApi<User>} attr="data-penline-mention-suggestion" className={className}>
+        {children}
+      </Parts.Popup>
     )
   },
   List({ className, children }: SuggestionPartProps) {
     return (
-      <ul {...useSuggestionContext().listProps} className={className}>
+      <Parts.List as="ul" className={className}>
         {children}
-      </ul>
+      </Parts.List>
     )
   },
   Item({ index, className, children }: SuggestionItemProps) {
     return (
-      <li {...useSuggestionContext().itemProps(index)} className={className}>
+      <Parts.Item as="li" index={index} className={className}>
         {children}
-      </li>
+      </Parts.Item>
     )
   },
 }
@@ -283,9 +228,9 @@ const joinClass = (...names: (string | undefined)[]) => names.filter(Boolean).jo
 
 /**
  * Default suggestion popup of the mention plugin; render it once next to `EditorContent`. Stable
- * attributes: `data-penline-mention-suggestion` and `data-open` on the popup, `data-selected` on the
- * highlighted item. `classNames.root` and `classNames.popup` both apply to the popup. Hiding the
- * popup part (`parts: { popup: false }`) renders nothing.
+ * attributes: `data-penline-mention-suggestion`, `data-open` and `data-placement` on the popup,
+ * `data-selected` on the highlighted item. `classNames.root` and `classNames.popup` both apply to the
+ * popup. Hiding the popup part (`parts: { popup: false }`) renders nothing.
  */
 export function MentionSuggestion({ editor, renderItem, parts, classNames }: MentionSuggestionProps) {
   const api = useSuggestion(editor)
