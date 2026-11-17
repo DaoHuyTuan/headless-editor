@@ -8,6 +8,7 @@ const PUBLIC = [
   'DECO_ATTR', 'Editor', 'IGNORE_ATTR', 'Transaction', 'WIDGET_ATTR', 'clearHistory', 'comparePath', 'comparePoint',
   'createId', 'createSelection', 'definePlugin', 'findPathById', 'findTrigger', 'getNode', 'getParent',
   'isAncestorPath', 'isCollapsed', 'isElement', 'isNodeRange', 'isNodeSelection', 'isText', 'mainRange', 'markInputRule', 'mergeAttrs',
+  'normalizeUrlScheme', 'safeUrl', 'urlScheme',
   'nextPath', 'nodeEntries', 'nodeSelection', 'nodeText', 'parentPath', 'parseHTML', 'pointEquals', 'previousPath',
   'rangeEquals', 'rewriteHistoryData', 'selectionEquals', 'setIdGenerator', 'single', 'textEntries', 'toRange',
   'transformPoint', 'transformSelection',

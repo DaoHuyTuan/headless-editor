@@ -21,6 +21,7 @@ import {
   mergeAttrs,
   parentPath,
   pointEquals,
+  safeUrl,
   textEntries,
   toRange,
   transformPoint,
@@ -43,29 +44,15 @@ import { deepEqualJson, FRAGMENT_MIME, marksAt } from '@penline/core/internal'
 
 const NAME = 'link'
 
-const SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i
-const SAFE_SCHEMES = new Set(['http', 'https', 'mailto', 'tel'])
-
-/** The URL as browsers read its scheme: leading/trailing C0 controls and spaces stripped, tabs and newlines removed. */
-function normalizeUrl(url: string): string {
-  // eslint-disable-next-line no-control-regex
-  return url.replace(/^[\u0000- ]+|[\u0000- ]+$/g, '').replace(/[\t\n\r]/g, '')
-}
+const SAFE_SCHEMES = ['http', 'https', 'mailto', 'tel'] as const
 
 /**
  * `href` when it is safe to put in an `<a href>`, else null. Allowed: `http:`, `https:`, `mailto:`,
  * `tel:` and relative URLs (no scheme); everything else (`javascript:`, `data:`, `vbscript:`,
- * `file:`, …) is null. The scheme is read the way browsers do (the image plugin's `safeSrc` rule):
- * after stripping leading/trailing C0 controls and spaces and removing tabs and newlines anywhere.
+ * `file:`, …) is null. The scheme is read the way browsers do (`safeUrl` from `@penline/core`).
  */
-// TODO(core): switch to the shared core `safeUrl` once it lands (planned core branch).
 export function safeHref(href: string): string | null {
-  if (typeof href !== 'string') return null
-  const url = normalizeUrl(href)
-  if (url === '') return null
-  const scheme = SCHEME_RE.exec(url)?.[1]?.toLowerCase()
-  if (scheme === undefined || SAFE_SCHEMES.has(scheme)) return href
-  return null
+  return safeUrl(href, { schemes: SAFE_SCHEMES })
 }
 
 export const LINK_TARGETS = ['_blank', '_self', '_parent', '_top'] as const
