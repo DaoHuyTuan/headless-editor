@@ -519,6 +519,8 @@ export const myMention = definePlugin({
 - `openOn: 'typing'` opens only on a typed trigger (`insertText` / `insertCompositionText`, not `insertFrom*`). `closeOnHistory` closes on undo and redo. `allowedAt(ctx, match, doc)` refuses positions; by default a plugin with an inline node opens only where its node is allowed, and any other plugin only outside text-only blocks.
 - Arbitration: only one suggestion popup is open per editor. A popup does not open while another one is open. When one closes because its trigger is gone, the others refresh in the same change. Keys go to the open one only. A trigger dismissed by one suggestion is dismissed for all (two plugins may share a trigger). Any committed tr that closes the popup or changes its query aborts the pending request's `signal`.
 - Wrap a spec member to add to it: `onUpdate: (ctx, e) => { mine(ctx, e); s.spec.onUpdate(ctx, e) }`. `getSuggestion(editor, name)` runs `accept` / `move` / `close` from a view; `useSuggestionPopup` in `@penline/react` does this for you. Both run the plugin's own commands named in `config.commands` (`ctx.commands[name]`), so an `extend` override of one applies to keys and views.
+  - The key is still taken when the command returns `false`: an override of `accept` that returns `false` on Enter does not hand Enter back to the editor (no new line). The Enter policy (`enter`) and the open state decide who gets a key, not the command's result.
+  - Every name in `config.commands` must be a command the plugin binds. A missing one makes its keys do nothing; dev mode reports it once (`console.error` naming the plugin and the command).
 
 ---
 

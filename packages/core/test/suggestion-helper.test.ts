@@ -284,6 +284,34 @@ describe('defineSuggestion: commands, abort, shared triggers', () => {
     expect(stateOf(t.editor, 'chip')).toMatchObject({ open: true, index: 0 })
   })
 
+  it('dev mode reports (once) a config.commands name the plugin did not bind', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const s = defineSuggestion<string>({
+      commands: { accept: 'acceptTypo', move: 'moveCmd', close: 'closeCmd' },
+      char: () => '/',
+      decorationClass: 'cmd-query',
+      items: () => ['x'],
+      select: () => false,
+    })
+    const plugin = definePlugin({
+      name: 'cmd',
+      priority: 160,
+      commands: (ctx) => {
+        const c = s.commands(ctx)
+        return { closeCmd: c.close, moveCmd: c.move, acceptCmd: c.accept }
+      },
+      ...s.spec,
+    })
+    const t = mount([plugin])
+    t.type('/')
+    t.key('Enter')
+    t.key('Enter')
+    expect(errors).toHaveBeenCalledTimes(1)
+    expect(String(errors.mock.calls[0]![0])).toContain('acceptTypo')
+    expect(String(errors.mock.calls[0]![0])).toContain('cmd')
+    errors.mockRestore()
+  })
+
   it('Escape or accepting while a request is pending aborts its signal', async () => {
     const { plugin, requests } = makeAsync()
     const t = mount([plugin])

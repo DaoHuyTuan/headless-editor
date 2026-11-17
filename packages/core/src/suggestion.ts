@@ -495,7 +495,7 @@ function otherOpen(editor: Editor, name: string): boolean {
 
 /**
  * The commands of the suggestion plugin `name` in `editor` (a plugin whose `commands` called
- * `Suggestion.commands`), or undefined. For views (`useSuggestion` in `@penline/react`).
+ * `Suggestion.commands`), or undefined. For views (`useSuggestionPopup` in `@penline/react`).
  */
 export function getSuggestion(editor: Editor, name: string): SuggestionHandle | undefined {
   return registries.get(editor)?.get(name)?.handle
@@ -513,10 +513,31 @@ function dismissedByAny(editor: Editor, start: Point): boolean {
   return false
 }
 
-/** Runs the plugin's own bound command `name` (false when the plugin has none by that name). */
+/** Per editor, the `plugin.command` names already reported as missing (dev mode reports each once). */
+const reportedMissing = new WeakMap<Editor, Set<string>>()
+
+/**
+ * Runs the plugin's own bound command `name` (false when the plugin has none by that name). In dev
+ * mode a missing one is reported once per editor: a `config.commands` name the plugin did not bind
+ * (a typo) would otherwise swallow the keys silently.
+ */
 function runOwn(ctx: AnySuggestionContext, name: string, ...args: unknown[]): boolean {
   const fn = (ctx.commands as Record<string, unknown> | undefined)?.[name]
-  return typeof fn === 'function' && (fn as (...a: unknown[]) => unknown)(...args) === true
+  if (typeof fn !== 'function') {
+    if (ctx.editor.dev) {
+      let seen = reportedMissing.get(ctx.editor)
+      if (!seen) reportedMissing.set(ctx.editor, (seen = new Set()))
+      const key = `${ctx.name}.${name}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        console.error(
+          `@penline/core: suggestion ${ctx.name}: no bound command "${name}" (named in config.commands): register it in the plugin's commands`,
+        )
+      }
+    }
+    return false
+  }
+  return (fn as (...a: unknown[]) => unknown)(...args) === true
 }
 
 /**
