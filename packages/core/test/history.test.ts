@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createSelection, mainRange } from '../src/model/selection'
 import { historyPlugin } from '../src/history'
 import { clearHistory, definePlugin, findPathById, getNode, historyStepId, rewriteHistoryData, Transaction } from '../src/index'
@@ -1770,5 +1770,39 @@ describe('editor.joinHistory', () => {
     expect(historyStepId(ed)).toBeNull()
     ed.commands.redo()
     expect(historyStepId(ed)).toBe(id)
+  })
+})
+
+describe('editor.joinHistory: review fixes', () => {
+  it('a step id survives a rebase by an addToHistory:false tr: historyJoin still joins it', () => {
+    const { ed, type, text, stacks } = setup(doc(p('xy')), sel([0, 0], 2))
+    type('a')
+    const id = historyStepId(ed)
+    const outside = ed.createTransaction()
+    outside.insertText('!', { anchor: { path: [0, 0], offset: 0 }, focus: { path: [0, 0], offset: 0 } })
+    outside.meta.addToHistory = false
+    ed.dispatch(outside)
+    expect(historyStepId(ed)).toBe(id)
+    const tr = ed.createTransaction()
+    tr.insertText('b')
+    tr.meta.historyJoin = id
+    ed.dispatch(tr)
+    expect(stacks().undo).toHaveLength(1)
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p('!xy'))))
+  })
+
+  it('warns in dev when fn returns a promise', () => {
+    const { ed } = setup()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      void ed.joinHistory(async () => {})
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]![0])).toMatch(/first await/)
+      ed.joinHistory(() => 1)
+      expect(warn).toHaveBeenCalledTimes(1)
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

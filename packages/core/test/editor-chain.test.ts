@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { createSelection } from '../src/model/selection'
 import { definePlugin } from '../src/index'
-import type { AnyPlugin, Transaction } from '../src/index'
+import type { AnyPlugin, Command, Transaction } from '../src/index'
 import type { Doc, Node, Selection } from '../src/model/types'
 import { createTestEditor, doc, el, sel, stripIds, txt } from '../src/testing/index'
 import { testBold, testParagraph } from './fixtures'
 
 const p = (...children: (Node | string)[]) => el('paragraph', ...children.map((c) => (typeof c === 'string' ? txt(c) : c)))
 
-function setup(content: Doc = doc(p('ab')), selection: Selection = sel([0, 0], 2), extra: AnyPlugin[] = []) {
+function setup<const E extends readonly AnyPlugin[] = []>(
+  content: Doc = doc(p('ab')),
+  selection: Selection = sel([0, 0], 2),
+  extra: E = [] as unknown as E,
+) {
   const ed = createTestEditor({ plugins: [testParagraph, testBold, ...extra], doc: content, selection })
   const trs: Transaction[] = []
   ed.on('transaction', (e) => trs.push(e.tr))
@@ -165,5 +169,110 @@ describe('editor.chain()', () => {
     ed.commands.undo()
     expect(text()).toEqual(stripIds(doc(p('ab'), p('cd'))))
     expect(ed.state.selection).toEqual(carets)
+  })
+})
+
+describe('editor.chain(): review fixes', () => {
+  const undoSteps = (e: { getPluginState<S>(name: string): S }) => e.getPluginState<{ undo: unknown[] }>('history').undo.length
+
+  it('undo/redo after a doc change in the chain aborts it, keeping the history', () => {
+    const { ed, text } = setup()
+    ed.commands.insertText('X')
+    ed.commands.insertText('Y')
+    expect(undoSteps(ed)).toBe(2)
+    expect(ed.chain().insertText('c').undo().run()).toBe(false)
+    expect(text()).toEqual(stripIds(doc(p('abXY'))))
+    expect(undoSteps(ed)).toBe(2)
+    expect(ed.chain().undo().undo().run()).toBe(false)
+    expect(text()).toEqual(stripIds(doc(p('abXY'))))
+    expect(undoSteps(ed)).toBe(2)
+    expect(ed.can().chain().insertText('c').redo().run()).toBe(false)
+    // As the first step, undo applies and the later steps fold into the step below.
+    expect(ed.chain().undo().insertText('z').run()).toBe(true)
+    expect(text()).toEqual(stripIds(doc(p('abXz'))))
+  })
+
+  it('a composed command runs other commands on its own tr through props.commands', () => {
+    const seen: string[] = []
+    const composer = definePlugin({
+      name: 'composer',
+      commands: () => ({
+        setX:
+          (ok = true): Command =>
+          ({ tr, state }) => {
+            seen.push((state.doc.children[0]!.children![0] as { text: string }).text)
+            if (!ok) return false
+            tr.insertText('x')
+            return true
+          },
+        toggleX:
+          (ok = true): Command =>
+          ({ commands }) =>
+            commands.setX!(ok) && commands.insertText!('y'),
+      }),
+    })
+    const { ed, trs, text } = setup(undefined, undefined, [composer])
+    expect(ed.can().toggleX()).toBe(true)
+    expect(ed.can().toggleX(false)).toBe(false)
+    expect(ed.can().chain().insertText('c').toggleX().run()).toBe(true)
+    expect(trs).toHaveLength(0)
+
+    expect(ed.commands.toggleX()).toBe(true)
+    expect(trs).toHaveLength(1)
+    expect(text()).toEqual(stripIds(doc(p('abxy'))))
+    expect(ed.commands.toggleX(false)).toBe(false)
+    expect(trs).toHaveLength(1)
+
+    seen.length = 0
+    expect(ed.chain().insertText('c').toggleX().run()).toBe(true)
+    expect(trs).toHaveLength(2)
+    // The nested command sees the tr's doc so far.
+    expect(seen).toEqual(['abxyc'])
+    expect(text()).toEqual(stripIds(doc(p('abxycxy'))))
+    ed.commands.undo()
+    expect(text()).toEqual(stripIds(doc(p('abxy'))))
+  })
+
+  it('run() runs once: a second call is false, and throws in dev', () => {
+    const prod = createTestEditor({ plugins: [testParagraph], doc: doc(p('ab')), selection: sel([0, 0], 2), dev: false })
+    const chain = prod.chain().insertText('c')
+    expect(chain.run()).toBe(true)
+    expect(chain.run()).toBe(false)
+    expect(stripIds(prod.getJSON())).toEqual(stripIds(doc(p('abc'))))
+    const { ed } = setup()
+    const devChain = ed.chain().insertText('c')
+    devChain.run()
+    expect(() => devChain.run()).toThrow(/already ran/)
+    const can = ed.can().chain().insertText('d')
+    expect(can.run()).toBe(true)
+    expect(() => can.run()).toThrow(/already ran/)
+  })
+
+  it('calls the command factories at run(), not while chaining', () => {
+    const log: string[] = []
+    const probe = definePlugin({
+      name: 'probe',
+      commands: () => ({
+        probe: (): Command => {
+          log.push('factory')
+          return () => {
+            log.push('command')
+            return true
+          }
+        },
+      }),
+    })
+    const { ed } = setup(undefined, undefined, [probe])
+    const chain = ed.chain().probe().probe()
+    expect(log).toEqual([])
+    chain.run()
+    expect(log).toEqual(['factory', 'command', 'factory', 'command'])
+  })
+
+  it('reserves the command names chain, command and run', () => {
+    for (const name of ['chain', 'command', 'run']) {
+      const bad = definePlugin({ name: 'bad', commands: () => ({ [name]: (): Command => () => true }) })
+      expect(() => createTestEditor({ plugins: [testParagraph, bad] })).toThrow(`Plugin "bad" declares the command "${name}"`)
+    }
   })
 })

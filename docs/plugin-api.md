@@ -184,26 +184,41 @@ Read options in hooks through `ctx.options`, which is always current.
 ### `commands(ctx) => Record<string, (...args) => Command>`
 This declares the plugin's commands. Each entry is a factory: it takes the user's arguments and returns a `Command`.
 ```ts
-type Command = (props: { tr: Transaction; state: EditorState; editor: Editor }) => boolean
+type Command = (props: { tr: Transaction; state: EditorState; editor: Editor; commands: TrCommands }) => boolean
 ```
-- The command edits the fresh `tr` it is given and returns whether it applies. Return `false` without touching `tr` when it does not apply.
+- The command edits the `tr` it is given and returns whether it applies. Return `false` without touching `tr` when it does not apply.
+- Read positions from `tr` (or `state`, the state as `tr` has it so far), never from `editor.state`: in a chain, `tr` already holds the earlier steps.
+- To build a command from others, call them through `props.commands`: each runs on the same `tr` and returns its boolean without dispatching. `editor.commands` would dispatch a transaction of its own.
+  ```ts
+  toggleX: (): Command => ({ commands }) => commands.unsetX() || commands.setX()
+  ```
 - The editor dispatches `tr` when the command returned true and changed something.
 - `editor.commands.x()` returns false when the pipeline dropped the tr, for example after a `filterTransaction` veto or a rejected op.
 - `editor.can().x()` runs the same command and the filters without dispatching. Use it for toolbar enabled states.
 - The selection can hold several ranges. Read [Selections and multiple ranges](#selections-and-multiple-ranges) before writing a command that edits at the selection.
 - Check `tr.rejected === null` after an edit to know whether it was valid.
 - `ctx` here has no typed `commands` or `storage` yet, to avoid circular inference. The functions you return run later, so they may use the editor freely.
+- `chain`, `command` and `run` are reserved: a plugin that declares a command with one of these names makes the editor throw.
 
 ### One undo step for several commands
 Each `editor.commands.x()` call is its own transaction and its own undo step. Two ways to group them:
 
 - `editor.chain()` makes **one new step**. Each call records a step (any command of `editor.commands`, with the same parameters, or `command(fn)` for an inline `Command`), and `run()` runs them in order on one transaction, dispatched once: one `filterTransaction` pass, one normalization, one undo step.
   - It is atomic. The first step that returns `false` or leaves `tr.rejected` set stops the chain, and nothing is dispatched. `run()` then returns `false`, as it does after a `filterTransaction` veto.
-  - Each step gets `{ tr, state, editor }`. `state` is the state as the shared `tr` has it so far; plugin states are from before the chain. Read the doc from `tr` or `state`, not from `editor.state`.
-  - A step edits the `tr` it is given. A step that dispatches (`editor.dispatch`, or a bound command that applies) throws in dev mode and is dropped otherwise.
+  - The command factories are called at `run()`. A chain runs once: calling `run()` again returns `false` (and throws in dev mode).
   - `editor.can().chain()…run()` answers without dispatching.
+  - A step edits the `tr` it is given. A step that dispatches (`editor.dispatch`, or an `editor.commands` call that applies) throws in dev mode and is dropped otherwise.
+- What the steps share is the transaction only:
+  - `state` is the state as the shared `tr` has it so far, but plugin states (`state.pluginStates`, `ctx.getState()`) are from before the chain. A command that reads them, such as a suggestion popup's selection commands, is exact only as the first step.
+  - `editor.state`, and `editor.can()` called inside a step, answer from before the chain.
+  - `tr.meta` holds one value per key: two steps that set the same key (two meta commands of one plugin) collide, and the last one wins.
+  - `undo` and `redo` apply only as the sole or the first step. Later in a chain they return `false`, so the chain aborts.
 - `editor.joinHistory(fn)` folds imperative work into **the step on top** of the undo stack. Every doc-changing transaction that `fn` dispatches before it returns joins the step that was on top when the call began; with an empty stack the first one records a step and the next ones join it. Undo/redo transactions and those with `addToHistory: false` are left alone. Nested calls share the outer target. `fn`'s result is returned.
-- `tr.meta.historyJoin = id` is the same join for one transaction, with `id` from `historyStepId(editor)` (exported by `@penline/core`) read earlier. The transaction joins that step only while it is still on top of the undo stack. If another step landed in between, it records a step of its own. A joined step is closed to typing groups, and the redo stack is cleared, as for any new edit. Never write `tr.meta.appendedTo`: the editor sets it on appended transactions.
+  - The target moves with the transactions: after each one, it is the step that transaction joined or recorded. If another step lands on top meanwhile (an undo inside `fn`), the next transaction records a step of its own, and the rest of `fn` joins that new step.
+  - Only what `fn` dispatches before it returns is joined. An async `fn` joins only until its first `await` (dev mode warns when `fn` returns a promise). For later work, use `historyJoin`.
+- `tr.meta.historyJoin = id` is the same join for one transaction, with `id` from `historyStepId(editor)` (exported by `@penline/core`) read earlier. The transaction joins that step only while it is still on top of the undo stack; the id survives `addToHistory: false` changes in between. If another step landed in between, it records a step of its own. A joined step is closed to typing groups, and the redo stack is cleared, as for any new edit. Never write `tr.meta.appendedTo`: the editor sets it on appended transactions.
+
+`historyJoin` suits a follow-up change that undo should revert together with the step, such as a placeholder replaced by the finished content. To fix a stored payload without a doc change that undo would see (an uploaded image's `src` while the image is undone or deleted), use `rewriteHistoryData`, as the image plugin does.
 
 From a plugin, for example a menu item that replaces the typed `/query` with a block:
 ```ts
@@ -217,11 +232,11 @@ const ok = ctx.editor
   .setBlockType('heading', { level: 2 })
   .run()
 
-// Work that must join the step the user just made (here, after an async upload).
+// A follow-up that must be undone with the step the user just made.
 const step = historyStepId(ctx.editor)
-upload(file).then((url) => {
+fetchTitle(url).then((title) => {
   const tr = ctx.editor.createTransaction()
-  tr.setNodeData(path, { url })
+  tr.setNodeData(path, { title })
   tr.meta.historyJoin = step
   ctx.editor.dispatch(tr)
 })

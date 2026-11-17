@@ -57,6 +57,10 @@ describe('Editor types', () => {
     ed.chain().take('x')
     expectTypeOf(ed.chain().take(1)).toEqualTypeOf<Chain>()
     expectTypeOf(ed.joinHistory(() => 1)).toEqualTypeOf<number>()
+    // A composed command runs others on its own tr through props.commands (booleans, no dispatch).
+    const composed: Command = ({ commands }) => commands.insertText!('x') && commands.splitBlock!()
+    expectTypeOf(ed.chain().command(composed).run()).toEqualTypeOf<boolean>()
+    expectTypeOf<Parameters<Command>[0]['commands']['insertText']>().toEqualTypeOf<(...args: any[]) => boolean>()
   })
 
   it('an any-typed plugin contributes no commands instead of collapsing to any', () => {

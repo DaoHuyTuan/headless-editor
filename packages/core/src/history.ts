@@ -417,8 +417,13 @@ function applyHistory(prev: HistoryState, tr: Transaction, options: HistoryOptio
   return { undo: undo.length > options.depth ? undo.slice(undo.length - Math.max(options.depth, 0)) : undo, redo: [] }
 }
 
-/** Fills `tr` with the undo (inverted ops, reversed) or redo of the top entry. False when there is none. */
+/**
+ * Fills `tr` with the undo (inverted ops, reversed) or redo of the top entry. False when there is none,
+ * or when `tr` already has ops (a later step of a chain): the entry's ops start from the editor's doc,
+ * not from the one `tr` has, so undo/redo is only ever the sole or the first step.
+ */
 function fillHistoryTr(action: HistoryAction, tr: Transaction, state: EditorState): boolean {
+  if (tr.ops.length > 0) return false
   const stacks = (state.pluginStates.get('history') as HistoryState | undefined) ?? EMPTY
   const stack = action === 'undo' ? stacks.undo : stacks.redo
   const entry = stack[stack.length - 1]

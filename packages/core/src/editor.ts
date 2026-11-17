@@ -18,6 +18,7 @@ import type {
   BoundCommands,
   ChainedCommands,
   Command,
+  CommandProps,
   CommandsOf,
   DOMEventName,
   InputIntent,
@@ -25,6 +26,7 @@ import type {
   NodeViewSpec,
   PluginContext,
   StorageOf,
+  TrCommands,
 } from './plugin/types'
 import type { EditorState } from './state'
 import type { Fragment } from './transaction/fragment'
@@ -101,6 +103,9 @@ interface Committed {
 }
 
 const MAX_APPEND_ROUNDS = 10
+
+/** Names `editor.can()` and `editor.chain()` use for themselves: no plugin may declare a command so named. */
+const RESERVED_COMMANDS = new Set(['chain', 'command', 'run'])
 
 /**
  * `navigator.platform` names the OS whose keyboard conventions the user has; the user agent is
@@ -184,6 +189,8 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
       const ctx = this.getContext(plugin)
       const factories = Object.entries((plugin.spec.commands?.(ctx) ?? {}) as Record<string, AnyCommandFactory>)
       for (const [name, factory] of factories) {
+        if (RESERVED_COMMANDS.has(name))
+          throw new Error(`Plugin "${plugin.name}" declares the command "${name}": chain, command and run are reserved`)
         if (!this.commandFactories.has(name)) this.commandFactories.set(name, factory)
       }
       // The plugin's own commands, bound to its own factories (not the editor-wide clash winner).
@@ -248,15 +255,26 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
    * Several commands as one: each call records a step (a command of `editor.commands` with its
    * arguments, or an inline `command(fn)`); `run()` runs them in order on one fresh tr (origin
    * `command`) and dispatches it once, so the filters, normalization and history see one tr: one
-   * undo step. Each step gets `{ tr, state, editor }`, `state` being the state as the tr has it so far
-   * (doc, selection, stored marks; plugin states are those from before the chain).
+   * undo step. Command factories are called at `run()`, which runs once: a second call is false
+   * (throws in dev).
+   *
+   * Each step gets `CommandProps`: `state` is the state as the tr has it so far (doc, selection,
+   * stored marks), and `commands` runs other commands on the same tr. What the steps share is the tr
+   * only:
+   * - plugin states (`state.pluginStates`, `ctx.getState()`) are those from before the chain, so a
+   *   command that reads them (e.g. a suggestion's selection commands) is exact only as the first step;
+   * - `editor.state`, and `editor.can()` called inside a step, answer from before the chain;
+   * - `tr.meta` holds one value per key: two steps that set the same key (two meta commands of one
+   *   plugin) collide, the last one wins;
+   * - undo/redo applies only as the sole or the first step (later, it returns false: the entry's ops
+   *   start from the editor's doc, not from the tr's).
    *
    * Atomic: the first step that returns false, or that leaves the tr rejected, stops the chain and
    * nothing is dispatched (`run()` is false; a rejected tr throws in dev, as dispatching it would).
    * `run()` is also false when the pipeline dropped the tr (a `filterTransaction` veto), and true
    * without dispatching when the steps changed nothing. A step must edit the tr it is given: one that
-   * dispatches (`editor.dispatch`, or a bound command that applies) throws in dev and is dropped
-   * otherwise. `can().chain()` answers the same without dispatching.
+   * dispatches (`editor.dispatch`, or a bound command of `editor.commands` that applies) throws in
+   * dev and is dropped otherwise. `can().chain()` answers the same without dispatching.
    */
   chain(): EditorChain<P> {
     return this.createChain(true)
@@ -270,15 +288,27 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
    *
    * Each root tr that changes the doc, is not an undo/redo (origin `history`), is not kept out of
    * history (`addToHistory: false`) and has no `historyJoin` of its own gets `meta.historyJoin` (see
-   * `TransactionMeta`); its appended trs join with it. Nested calls share the outer target. Only what
-   * `fn` dispatches before it returns is joined: a tr dispatched later (a captured callback, a
-   * promise) records its own step.
+   * `TransactionMeta`); its appended trs join with it. Nested calls share the outer target.
+   *
+   * The target moves with what the trs did: after each marked tr it is the step that tr joined or
+   * recorded. So when another step lands on top meanwhile (an undo inside `fn`), the next tr records
+   * a step of its own and the remaining trs of `fn` join that new step.
+   *
+   * Only what `fn` dispatches before it returns is joined: a tr dispatched later (a captured callback,
+   * a promise) records its own step. An async `fn` joins only until its first `await` (dev warns when
+   * `fn` returns a thenable); for later work, read `historyStepId` and set `meta.historyJoin`.
    */
   joinHistory<T>(fn: () => T): T {
     if (this.joinDepth === 0) this.joinTarget = historyStepIdOf(this._state)
     this.joinDepth++
     try {
-      return fn()
+      const result = fn()
+      if (this.dev && typeof (result as { then?: unknown } | null)?.then === 'function') {
+        console.warn(
+          '@penline/core: joinHistory(fn) got a promise: only what fn dispatched before its first await joined the step',
+        )
+      }
+      return result
     } finally {
       this.joinDepth--
       if (this.joinDepth === 0) this.joinTarget = null
@@ -289,7 +319,9 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
    * Runs the pipeline for `tr` and every appendTransaction round, committing state as it goes,
    * then emits events for each committed tr in order (listeners see the final state).
    * Dispatching from a listener is a normal nested dispatch; dispatching while the pipeline is
-   * computing (filter/append/state.apply/normalize hooks) throws in dev and is dropped otherwise.
+   * computing (filter/append/state.apply/normalize hooks) or while a chain runs its steps throws in
+   * dev and is dropped otherwise. Inside `joinHistory`, it sets `tr.meta.historyJoin` on a
+   * doc-changing tr that history records and that has none (see `joinHistory`).
    */
   dispatch(tr: Transaction): void {
     if (this.destroyed) return
@@ -772,13 +804,16 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
     return out
   }
 
-  /** A chain of `editor.commands` steps (see `chain`); `dispatch` false for `can().chain()`. */
+  /**
+   * A chain of `editor.commands` steps (see `chain`); `dispatch` false for `can().chain()`. Factories
+   * are called at `run()`, which runs once.
+   */
   private createChain(dispatch: boolean): EditorChain<P> {
     const steps: Command[] = []
     const chain: Record<string, unknown> = {}
     for (const [name, factory] of this.commandFactories) {
       chain[name] = (...args: unknown[]) => {
-        steps.push(factory(...args))
+        steps.push((props) => factory(...args)(props))
         return chain
       }
     }
@@ -786,7 +821,15 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
       steps.push(fn)
       return chain
     }
-    chain.run = () => this.runSteps(steps, dispatch, true)
+    let ran = false
+    chain.run = () => {
+      if (ran) {
+        if (this.dev) throw new Error('This chain already ran: start a new one with editor.chain()')
+        return false
+      }
+      ran = true
+      return this.runSteps(steps, dispatch, true)
+    }
     return chain as EditorChain<P>
   }
 
@@ -800,16 +843,31 @@ export class Editor<const P extends readonly AnyPlugin[] = AnyPlugin[]> {
     const tr = this.createTransaction()
     tr.meta.origin = 'command'
     const editor = this as unknown as Editor
+    // The state as the tr has it so far (the editor's own until a step changed something).
+    const stateNow = (): EditorState =>
+      tr.ops.length === 0 && tr.storedMarks === this._state.storedMarks
+        ? this._state
+        : { ...this._state, doc: tr.doc, selection: tr.selection, storedMarks: tr.storedMarks }
+    // `props.commands`, built on first use: the commands run on this same tr, without dispatching.
+    let trCommands: TrCommands | null = null
+    const props = (): CommandProps => ({
+      tr,
+      state: stateNow(),
+      editor,
+      get commands() {
+        return (trCommands ??= bindToTr())
+      },
+    })
+    const bindToTr = (): TrCommands => {
+      const out: TrCommands = {}
+      for (const [name, factory] of this.commandFactories) out[name] = (...args: unknown[]) => factory(...args)(props())
+      return out
+    }
     let ok = true
     if (chained) this.chaining++
     try {
       for (const step of steps) {
-        // The state as the tr has it so far (the editor's own until a step changed something).
-        const state =
-          tr.ops.length === 0 && tr.storedMarks === this._state.storedMarks
-            ? this._state
-            : { ...this._state, doc: tr.doc, selection: tr.selection, storedMarks: tr.storedMarks }
-        ok = step({ tr, state, editor })
+        ok = step(props())
         if (!ok || (chained && tr.rejected !== null)) break
       }
     } finally {

@@ -48,6 +48,7 @@ export type {
   ChainedCommands,
   Command,
   CommandFactory,
+  CommandProps,
   CommandMap,
   CommandsOf,
   CommandsOfPlugin,
@@ -76,6 +77,7 @@ export type {
   StateOf,
   StorageOf,
   StorageOfPlugin,
+  TrCommands,
 } from './plugin/types'
 export type { RangeStep } from './transaction/ranges'
 export { definePlugin } from './plugin/define'

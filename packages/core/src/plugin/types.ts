@@ -62,11 +62,39 @@ export interface InputRule<Ctx = PluginContext<any, any, any, any>> {
 }
 
 /**
- * A command: edits `tr` (dispatched for it by the caller) and returns whether it applied. Edit `tr`
- * only: a command that dispatches on its own (`editor.dispatch`) makes `tr` stale, so the caller's
- * dispatch of `tr` is dropped as outdated, and `can()` would dispatch for real.
+ * The editor's commands bound to the tr a command runs on (`CommandProps.commands`): each runs its
+ * command on that same tr and returns whether it applied, without dispatching. Untyped arguments:
+ * `Command` does not know the editor's plugin list.
  */
-export type Command = (props: { tr: Transaction; state: EditorState; editor: Editor }) => boolean
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type TrCommands = Record<string, (...args: any[]) => boolean>
+
+/** What a `Command` is called with. */
+export interface CommandProps {
+  /** The tr to edit. In a chain it already holds the earlier steps: read positions from it. */
+  tr: Transaction
+  /**
+   * The state as `tr` has it so far (doc, selection, stored marks). Plugin states (and so
+   * `ctx.getState()`) are those from before the tr.
+   */
+  state: EditorState
+  editor: Editor
+  /**
+   * Every command of the editor, run on this same `tr` (see `TrCommands`): compose commands with
+   * these, never with `editor.commands`, which dispatch.
+   */
+  commands: TrCommands
+}
+
+/**
+ * A command: edits `tr` (dispatched for it by the caller) and returns whether it applied. Edit `tr`
+ * only, and read positions from it (or `state`), not from `editor.state`: in a chain, `tr` already
+ * holds the earlier steps. To run another command as part of this one, call it through
+ * `props.commands`. A command that dispatches on its own (`editor.dispatch`, `editor.commands`) makes
+ * `tr` stale, so the caller's dispatch of `tr` is dropped as outdated, `can()` would dispatch for
+ * real, and in a chain it throws in dev.
+ */
+export type Command = (props: CommandProps) => boolean
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type CommandFactory = (...args: any[]) => Command
