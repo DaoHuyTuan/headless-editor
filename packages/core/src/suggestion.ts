@@ -3,7 +3,7 @@ import { isNodeSelection } from './model/editable'
 import { getNode, isElement, isText } from './model/node'
 import { comparePath, parentPath, pointEquals } from './model/path'
 import { mainRange, single } from './model/selection'
-import type { Data, DeepReadonly, Doc, ElementNode, Node, Path, Point, Range } from './model/types'
+import type { DeepReadonly, Doc, ElementNode, Node, Path, Point, Range } from './model/types'
 import { transformPoint } from './ops/transform'
 import type { Registry } from './plugin/registry'
 import type { Command, InputIntent } from './plugin/types'
@@ -328,7 +328,7 @@ export interface Suggestion<Item, Extra = never> {
    * (`replaceAtTriggers`; `build` is called once per copy, the space takes the trigger text's marks);
    * the other ranges are untouched. False when nothing was inserted.
    */
-  insertNode(ctx: AnySuggestionContext, tr: Transaction, build: () => ElementNode, closeMeta?: Record<string, Data>): boolean
+  insertNode(ctx: AnySuggestionContext, tr: Transaction, build: () => ElementNode, closeMeta?: Record<string, unknown>): boolean
 }
 
 const CLOSED_STATE = { open: false, query: '', range: null, index: 0, pending: false } as const
