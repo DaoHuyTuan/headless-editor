@@ -43,18 +43,25 @@ plan `docs/superpowers/plans/2026-11-11-nested-content-core.md`). Items fixed be
 ## Simple plugins (italic, strike, link, divider, button, tag, slash menu)
 
 Next core branch, before more plugins copy these:
-- **Shared suggestion helper.** mention, tag and slash-menu each carry a copy of the popup state machine (about 65-70%
-  of tag is mention's code). Add a headless `defineSuggestion` in core (state, keys, arbitration so only one popup is
-  open, an Enter policy) and `useSuggestion` + `SuggestionParts` in `@penline/react`; migrate the three plugins.
-  Done on `feat/core-suggestion` (plan `plans/2026-11-17-suggestion.md`).
+- ~~**Shared suggestion helper.**~~ Done (`feat/core-suggestion`, plan `plans/2026-11-17-suggestion.md`):
+  `defineSuggestion` in core, `useSuggestionPopup` + `SuggestionPopupParts` in `@penline/react`; mention, tag and
+  slash-menu migrated.
 - ~~**Non-inclusive marks.**~~ Done (`feat/core-marks-url`): `MarkSpec.inclusive`, the link mark uses it.
 - ~~**`safeUrl`.**~~ Done (`feat/core-marks-url`): `safeUrl` / `urlScheme` / `normalizeUrlScheme` in core.
-- **One undo step for several commands.** `editor.chain()` (one tr, aborted as a whole) and/or `editor.joinHistory(fn)`
-  with a named join target. slash-menu uses a dispatch wrapper and `appendedTo: 'record'`, and restores a failed
-  item's `/query` through undo (a redo right after deletes it again).
+- ~~**One undo step for several commands.**~~ Done (`feat/core-chain`): `editor.chain()`, `editor.joinHistory(fn)`,
+  `tr.meta.historyJoin`, `props.commands`. slash-menu runs `command` items on the `/query`-deleting tr (a failing item
+  dispatches nothing) and `run` items in `joinHistory` (`feat/core-gaps`); no dispatch wrapper, no `appendedTo`.
 - **Placement.** ~~A block atom inserted as the only child of a table cell leaves the caret outside the cell~~ (done,
   `feat/core-marks-url`: `caretAfterNode` keeps the caret in the nearest isolating ancestor); `insertDivider` in an
   empty first list-item paragraph gives `[p(''), divider, p('')]`.
+
+Leftovers of those branches:
+- `safeUrl` refuses a relative path whose first segment contains `:` (it reads as a scheme); write `./10:30`.
+- code-block: `acceptsCodeBlock` is O(siblings) per call.
+- `TrCommands` arguments are untyped; a typed `command()` step is possible through `CommandProps<EditorCommands<P>>`.
+- `marksAt` without a registry keeps inclusive semantics for every mark (internal callers only).
+- Suggestion: a misnamed `config.commands` entry is reported once in dev mode only; production still swallows the
+  keys silently (no registration-time check).
 
 Plugin gaps:
 - ~~code-block: `setCodeBlock` reports it applies in a toggle summary but produces nothing~~ (done: it checks `fits`;
