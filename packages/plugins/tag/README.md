@@ -42,7 +42,7 @@ const pluginOptions = {
 - With `@penline/mention` (`@`) or a slash menu (`/`): the core does not arbitrate between suggestion plugins, but
   they never open together, since a trigger only counts at the start of the word before the caret.
 - View: `data-penline-tag`, `data-color`, `data-selected`; a CSS color is also set as `--penline-tag-color`.
-  Popup: `data-penline-tag-suggestion`, `data-open`, `data-selected`, `data-create`.
+  Popup: `data-penline-tag-suggestion`, `data-open`, `data-placement`, `data-selected`, `data-create`.
 
 Part of [penline](https://github.com/DaoHuyTuan/headless-editor), a headless rich-text editor. See the [README](https://github.com/DaoHuyTuan/headless-editor#readme) for usage, and [docs/plugin-api.md](https://github.com/DaoHuyTuan/headless-editor/blob/main/docs/plugin-api.md) for the plugin API.
 

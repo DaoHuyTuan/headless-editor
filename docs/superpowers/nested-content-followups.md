@@ -46,6 +46,7 @@ Next core branch, before more plugins copy these:
 - **Shared suggestion helper.** mention, tag and slash-menu each carry a copy of the popup state machine (about 65-70%
   of tag is mention's code). Add a headless `defineSuggestion` in core (state, keys, arbitration so only one popup is
   open, an Enter policy) and `useSuggestion` + `SuggestionParts` in `@penline/react`; migrate the three plugins.
+  Done on `feat/core-suggestion` (plan `plans/2026-11-17-suggestion.md`).
 - **Non-inclusive marks.** `MarkSpec.inclusive?: boolean` (default true), used by `marksAtPoint`, `insertionMarks`,
   `updateStored` and `pasteMarks`. The link plugin then drops `keepLinkFromGrowing`; today a link still grows after
   Mod-b at its end, on plain-text paste, during IME composition and with several carets.
