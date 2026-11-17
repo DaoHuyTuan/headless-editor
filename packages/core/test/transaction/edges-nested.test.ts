@@ -201,6 +201,53 @@ describe('Enter (spec §5.3)', () => {
   })
 })
 
+describe('placing a block atom last in an isolating container (a table cell)', () => {
+  it('as the only child of a cell before another cell: a paragraph follows it in the cell, with the caret', () => {
+    expectEdit(
+      doc(table(row(cell(p('')), cell(p('b'))))),
+      sel([0, 0, 0, 0, 0], 0),
+      (tr) => insertBlockNode(tr, rule()),
+      doc(table(row(cell(rule(), p('')), cell(p('b'))))),
+      sel([0, 0, 0, 1, 0], 0),
+    )
+  })
+
+  it('as the only child of the last cell before a paragraph: the caret stays in the cell', () => {
+    expectEdit(
+      doc(table(row(cell(p('')))), p('z')),
+      sel([0, 0, 0, 0, 0], 0),
+      (tr) => insertBlockNode(tr, rule()),
+      doc(table(row(cell(rule(), p('')))), p('z')),
+      sel([0, 0, 0, 1, 0], 0),
+    )
+  })
+
+  it('after the last paragraph of a cell: a paragraph follows it in the cell', () => {
+    expectEdit(
+      doc(table(row(cell(p('a')), cell(p('b'))))),
+      sel([0, 0, 0, 0, 0], 1),
+      (tr) => insertBlockNode(tr, rule()),
+      doc(table(row(cell(p('a'), rule(), p('')), cell(p('b'))))),
+      sel([0, 0, 0, 2, 0], 0),
+    )
+  })
+
+  it('with a paragraph after it in the cell: the caret goes there (unchanged)', () => {
+    expectEdit(
+      doc(table(row(cell(p('a'), p('c')), cell(p('b'))))),
+      sel([0, 0, 0, 0, 0], 1),
+      (tr) => insertBlockNode(tr, rule()),
+      doc(table(row(cell(p('a'), rule(), p('c')), cell(p('b'))))),
+      sel([0, 0, 0, 2, 0], 0),
+    )
+  })
+
+  it('outside any isolating container the caret still goes to the next text (flat behaviour)', () => {
+    expectEdit(doc(p(''), p('z')), sel([0, 0], 0), (tr) => insertBlockNode(tr, rule()), doc(rule(), p('z')), sel([1, 0], 0))
+    expectEdit(doc(quote(p('')), p('z')), sel([0, 0, 0], 0), (tr) => insertBlockNode(tr, rule()), doc(quote(rule()), p('z')), sel([1, 0], 0))
+  })
+})
+
 describe('placing new blocks (spec §5.3)', () => {
   it('insertBlockNode(table) in a paragraph inside a cell goes after that paragraph in the cell', () => {
     expectEdit(

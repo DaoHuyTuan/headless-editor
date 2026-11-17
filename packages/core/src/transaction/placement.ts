@@ -1,7 +1,7 @@
 import { createId } from '../model/id'
 import { editableTextEntries, isOpaque } from '../model/editable'
 import { getNode, isElement, isText } from '../model/node'
-import { comparePath, nextPath, parentPath } from '../model/path'
+import { comparePath, isAncestorPath, nextPath, parentPath } from '../model/path'
 import type { Data, DeepReadonly, ElementNode, Mark, Node, Path, Point } from '../model/types'
 import { blockPathOf, childrenAt, fits, isBlock, repeatedTypes, stub, typeAt } from '../schema/validate'
 import { split } from './structure'
@@ -257,19 +257,34 @@ export function wrapToFit(tr: Transaction, parent: Path, index: number, removed:
  * The start of the first editable text after the node at `path` (texts inside it excluded); when
  * none follows, or a block-level node is directly followed by an opaque block (the caret would skip
  * past it), the default node of the position right after the node is inserted there and its start
- * returned.
+ * returned. The caret does not leave the node's nearest isolating ancestor (a table cell) either:
+ * when the next text lies outside it, the default node goes right after the node, if its parent
+ * accepts one there.
  */
 export function caretAfterNode(tr: Transaction, path: Path): Point {
   const node = getNode(tr.doc, path)
   const blockLevel = isBlock(node, tr.registry)
   const parent = parentPath(path)
   const siblings = parent.length === 0 ? tr.doc.children : ((getNode(tr.doc, parent) as ElementNode).children ?? [])
-  const next = siblings[path[path.length - 1]! + 1]
+  const index = path[path.length - 1]!
+  const next = siblings[index + 1]
   if (blockLevel && next && isElement(next) && isOpaque(next, tr.registry)) return insertDefaultNode(tr, nextPath(path))
   for (const [, p] of editableTextEntries(tr.doc, tr.registry)) {
-    if (comparePath(p, path) > 0) return { path: p, offset: 0 }
+    if (comparePath(p, path) <= 0) continue
+    const isolating = blockLevel ? isolatingAncestor(tr, path) : null
+    if (isolating && !isAncestorPath(isolating, p) && acceptsAt(tr, parent, index + 1, 0, [defaultNodeAt(tr, parent, index + 1)]))
+      return insertDefaultNode(tr, nextPath(path))
+    return { path: p, offset: 0 }
   }
   return insertDefaultNode(tr, nextPath(path))
+}
+
+/** The path of the nearest isolating element (`NodeSpec.isolating`) holding the node at `path`, or null. */
+function isolatingAncestor(tr: Transaction, path: Path): Path | null {
+  for (let at = parentPath(path); at.length > 0; at = parentPath(at)) {
+    if (tr.registry.isIsolating(typeAt(tr.doc, at))) return at
+  }
+  return null
 }
 
 /** `insertBlockNodeStep` at a caret `point` (see `insertBlockNode`): false, with no ops, when `node` fits nowhere. */

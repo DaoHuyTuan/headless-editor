@@ -106,10 +106,9 @@ describe('the --- input rule in containers', () => {
   it('table cell: replaces the paragraph', () => {
     const t = setup(cell(p('')), [0, 0, 0, 0, 0])
     t.type('---')
-    // The cell is valid with the divider alone (block+), so the core adds no paragraph after it and the
-    // caret leaves the cell.
-    expect(t.shape()).toBe('doc(table(tableRow(tableCell(divider()), tableCell(paragraph("b")))))')
-    expect(t.ed.state.selection!.ranges[0]!.anchor.path).toEqual([0, 0, 1, 0, 0])
+    // The caret does not leave the cell (isolating): the core adds a paragraph after the divider in it.
+    expect(t.shape()).toBe('doc(table(tableRow(tableCell(divider(), paragraph("")), tableCell(paragraph("b")))))')
+    expect(t.ed.state.selection!.ranges[0]!.anchor.path).toEqual([0, 0, 0, 1, 0])
   })
 
   it('toggle body: replaces the paragraph', () => {
