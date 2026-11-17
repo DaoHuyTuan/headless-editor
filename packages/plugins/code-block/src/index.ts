@@ -13,7 +13,7 @@
  */
 import { z } from 'zod'
 import { createId, createSelection, definePlugin, findPathById, getNode, isElement, isNodeRange, isNodeSelection, isText, mainRange, mergeAttrs, nextPath, nodeText, type Command, type Decoration, type DeepReadonly, type Doc, type Editor, type ElementNode, type Fragment, type HTMLAttributes, type Node, type Operation, type OptionsLookup, type Path, type PluginContext, type Point, type Registry, type SelectionRange, type Transaction } from '@penline/core'
-import { applyOp, blockAt, isBlock } from '@penline/core/internal'
+import { applyOp, blockAt, childrenAt, fits, isBlock, typeAt } from '@penline/core/internal'
 import { defaultHighlighter, type HighlightToken, type Highlighter } from './highlight'
 
 export { defaultHighlighter, type HighlightToken, type Highlighter } from './highlight'
@@ -375,11 +375,22 @@ const editorOptions =
   (plugin) =>
     editor.getPluginOptions(plugin.name)
 
+/** Whether the parent of the block at `path` still holds valid content with a code block in its place. */
+function acceptsCodeBlock(tr: Transaction, path: Path): boolean {
+  const parent = path.slice(0, -1)
+  const index = path[path.length - 1]!
+  const stub: ElementNode = { id: '', type: NAME, data: {}, children: [] }
+  const kids = childrenAt(tr.doc, parent).map((k, i) => (i === index ? stub : k))
+  return fits(tr.registry, typeAt(tr.doc, parent), kids)
+}
+
 /**
  * `setCodeBlock`: a code block holding the block's plain text (marks dropped, inline atoms as their
  * `renderText`) replaces every block that holds a range (see `swapBlocks`): a block with several
  * ranges is converted once, and each range keeps its text offsets. Blocks that cannot convert (not
- * inline content, already code, or a range spanning blocks) are left as they are; false when none can.
+ * inline content, already code, a range spanning blocks, or a block whose parent does not accept a code
+ * block in its place: a toggle summary, the first paragraph of a list item) are left as they are; false
+ * when none can.
  */
 function toCodeBlock(tr: Transaction, editor: Editor, language: string | undefined): boolean {
   const sel = tr.selection
@@ -392,8 +403,10 @@ function toCodeBlock(tr: Transaction, editor: Editor, language: string | undefin
     const blockPath = blockPathOf(tr.doc, tr.registry, range.anchor.path)
     const focusBlock = blockPathOf(tr.doc, tr.registry, range.focus.path)
     const block = blockPath && (getNode(tr.doc, blockPath) as ElementNode)
-    // Any textblock with inline content converts, whatever its content expression (`inline`, `inline*`, omitted).
-    const convertible = !!block && tr.registry.isTextblock(block.type) && !tr.registry.isTextOnly(block.type)
+    // Any textblock with inline content converts, whatever its content expression (`inline`, `inline*`,
+    // omitted), when its parent accepts a code block in its place (not a toggle summary).
+    const convertible =
+      !!block && tr.registry.isTextblock(block.type) && !tr.registry.isTextOnly(block.type) && acceptsCodeBlock(tr, blockPath)
     if (!blockPath || !focusBlock || blockPath.join() !== focusBlock.join() || !convertible) {
       offsets.push(null)
       continue

@@ -148,9 +148,14 @@ const tableCell = definePlugin({ name: 'tableCell', node: { kind: 'block', conte
 
 ### `mark`
 ```ts
-{ render: (data: D, ctx: { options: O }) => { tag: string; attrs?: Record<string, string | number | undefined>; style?: Record<string, string> } }
+{
+  render: (data: D, ctx: { options: O }) => { tag: string; attrs?: Record<string, string | number | undefined>; style?: Record<string, string> }
+  inclusive?: boolean // default true
+}
 ```
 This describes how a mark wraps its text in the view and in `getHTML()`. `render` gets the mark's validated `data` and the plugin's current `options`. When the options change (`setPluginOptions`), the text carrying the mark is re-rendered. Merge `options.HTMLAttributes` with `mergeAttrs(options.HTMLAttributes, dataDrivenAttrs)`: HTMLAttributes go first and data-driven attributes win.
+
+`inclusive: false` keeps text typed at the mark's edges out of it (a link). A caret carries such a mark only when the characters before and after it both have it with equal data (ProseMirror's `$pos.marks()`): typing in the middle of a link extends it, typing at its end, at its start at a block start or after an inline node, or between two different links does not. The rule applies wherever the core reads the caret's marks: typing, plain-text paste, IME composition, Mod-b at a caret (the stored marks start from the caret's marks, so they never hold the link there), `isActive` and `markInputRule`. Typing over a range still keeps the marks of the replaced text. `editor.registry.isInclusive(type)` reads it (unknown marks are inclusive).
 
 ### `data`
 A [Standard Schema](https://standardschema.dev) such as a zod object. It validates and types the JSON `data` stored on every node or mark of this type.
@@ -417,6 +422,15 @@ A hook that throws is skipped (the fragment goes on unchanged by it) and the err
 Example: code block flattens rich content to plain text for the ranges inside a code block, and leaves it rich at the others.
 
 ---
+
+### URLs: `safeUrl(url, { schemes, relative?, accept? })`
+A URL from the document or a paste goes into an `href` or `src` only through a scheme policy. `safeUrl` (from `@penline/core`) returns `url` unchanged when the policy allows it, else `null`:
+- the scheme is read the way browsers read it (`normalizeUrlScheme`: leading and trailing C0 controls and spaces stripped, tabs and newlines removed anywhere; case-insensitive), so `' JavaScript:'` and `'java\tscript:'` are `javascript:`;
+- allowed: a scheme in `schemes`, or one `accept(normalizedUrl, scheme)` returns true for (the image plugin accepts base64 `data:image/…` this way), and URLs without a scheme (`/a`, `a.html`, `#x`, `?q`, `//host`) unless `relative: false`;
+- null: an empty URL, any other scheme, and a URL whose first segment holds a `:` without a valid scheme before it (`java\0script:`).
+- a relative path whose first segment contains `:` must be written with `./` (`./10:30`, not `10:30`): `safeUrl` refuses the bare form (RFC 3986 §4.2), and a valid-looking prefix such as `a:b` is read as a scheme.
+
+`urlScheme(url)` gives the lowercased scheme, or `null`. Use the policy in the `data` schema (a `refine`), so loads, pastes and commands can never store an unsafe URL, and again when rendering. The link and button plugins allow `http`, `https`, `mailto` and `tel` (`safeHref`); the image plugin `http`, `https`, `blob` and base64 images (`safeSrc`).
 
 ## View integration
 

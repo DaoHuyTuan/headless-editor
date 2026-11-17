@@ -109,6 +109,8 @@ export type {
 } from './editor'
 export type { Platform } from './keymap'
 export { markInputRule } from './input-rules'
+export { normalizeUrlScheme, safeUrl, urlScheme } from './content/url'
+export type { SafeUrlOptions } from './content/url'
 export { findTrigger } from './suggestion'
 export type { FindTriggerOptions, TriggerMatch } from './suggestion'
 export { clearHistory, historyStepId, rewriteHistoryData } from './history'

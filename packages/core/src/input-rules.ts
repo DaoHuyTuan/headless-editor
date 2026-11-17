@@ -183,7 +183,7 @@ export function markInputRule(markType: string, markerLength: number, data: Data
     if (!inner || !tr.addMark({ type: markType, data }, inner) || tr.rejected !== null) return false
     const close = mapSince(tr, { anchor: closeStart, focus: caret }, from)
     if (!close || !tr.deleteRange(close) || !tr.selection) return false
-    const marks = marksAt({ doc: tr.doc, selection: tr.selection, storedMarks: tr.storedMarks })
+    const marks = marksAt({ doc: tr.doc, selection: tr.selection, storedMarks: tr.storedMarks }, tr.registry)
     tr.setStoredMarks(marks.filter((m) => m.type !== markType))
     return true
   }

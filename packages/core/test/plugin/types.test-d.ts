@@ -9,6 +9,7 @@ import type {
   DataOf,
   NodeViewPropsOf,
   OptionsOf,
+  MarkSpec,
   Plugin,
   StateOf,
   StorageOfPlugin,
@@ -31,6 +32,13 @@ describe('plugin types', () => {
     expectTypeOf(fs).toMatchTypeOf<AnyPlugin>()
     expectTypeOf(fs.name).toEqualTypeOf<'fontSize'>()
     expectTypeOf<DataOf<typeof fs>>().toEqualTypeOf<{ size: string }>()
+  })
+
+  it('MarkSpec.inclusive is an optional boolean', () => {
+    expectTypeOf<MarkSpec['inclusive']>().toEqualTypeOf<boolean | undefined>()
+    definePlugin({ name: 'a', mark: { inclusive: false, render: () => ({ tag: 'a' }) } })
+    // @ts-expect-error: a boolean only
+    definePlugin({ name: 'b', mark: { inclusive: 'no', render: () => ({ tag: 'a' }) } })
   })
 
   it('defaults data to Data without a schema', () => {

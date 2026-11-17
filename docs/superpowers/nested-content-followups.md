@@ -46,19 +46,18 @@ Next core branch, before more plugins copy these:
 - **Shared suggestion helper.** mention, tag and slash-menu each carry a copy of the popup state machine (about 65-70%
   of tag is mention's code). Add a headless `defineSuggestion` in core (state, keys, arbitration so only one popup is
   open, an Enter policy) and `useSuggestion` + `SuggestionParts` in `@penline/react`; migrate the three plugins.
-- **Non-inclusive marks.** `MarkSpec.inclusive?: boolean` (default true), used by `marksAtPoint`, `insertionMarks`,
-  `updateStored` and `pasteMarks`. The link plugin then drops `keepLinkFromGrowing`; today a link still grows after
-  Mod-b at its end, on plain-text paste, during IME composition and with several carets.
-- **`safeUrl`.** One URL scheme policy helper in core; image, link and button each have a copy.
+- ~~**Non-inclusive marks.**~~ Done (`feat/core-marks-url`): `MarkSpec.inclusive`, the link mark uses it.
+- ~~**`safeUrl`.**~~ Done (`feat/core-marks-url`): `safeUrl` / `urlScheme` / `normalizeUrlScheme` in core.
 - **One undo step for several commands.** `editor.chain()` (one tr, aborted as a whole) and/or `editor.joinHistory(fn)`
   with a named join target. slash-menu uses a dispatch wrapper and `appendedTo: 'record'`, and restores a failed
   item's `/query` through undo (a redo right after deletes it again).
-- **Placement.** A block atom inserted as the only child of a table cell leaves the caret outside the cell (no
-  trailing paragraph); `insertDivider` in an empty first list-item paragraph gives `[p(''), divider, p('')]`.
+- **Placement.** ~~A block atom inserted as the only child of a table cell leaves the caret outside the cell~~ (done,
+  `feat/core-marks-url`: `caretAfterNode` keeps the caret in the nearest isolating ancestor); `insertDivider` in an
+  empty first list-item paragraph gives `[p(''), divider, p('')]`.
 
 Plugin gaps:
-- code-block: `setCodeBlock` reports it applies in a toggle summary but produces nothing (it checks that the block is
-  a textblock, not that the parent accepts a code block there); use `validAt` / `fits`.
+- ~~code-block: `setCodeBlock` reports it applies in a toggle summary but produces nothing~~ (done: it checks `fits`;
+  it is now also false in the paragraph a list item requires first, which used to give `[p(''), codeBlock]`).
 - link: `data-penline-link` appears in getHTML and clipboard HTML; the preview popover's Edit/Remove are not reached
   by Tab (portaled) and Escape on them does nothing; Escape in the editor while the preview shows may swallow another
   popup's Escape.

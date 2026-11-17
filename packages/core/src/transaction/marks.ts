@@ -4,6 +4,7 @@ import { comparePoint, nextPath, parentPath, pathEquals } from '../model/path'
 import { single } from '../model/selection'
 import type { Data, DeepReadonly, Doc, Json, Mark, Path, Point, Range, SelectionRange, TextNode } from '../model/types'
 import type { Registry } from '../plugin/registry'
+import { childrenAt } from '../schema/predicates'
 import type { EditorState } from '../state'
 import { currentRange, inForEachRange, mapSince, ordered } from './ranges'
 import type { Transaction } from './transaction'
@@ -38,46 +39,72 @@ function sortMarks(marks: Mark[], registry: Registry): Mark[] {
   return [...marks].sort((a, b) => registry.markRank(a.type) - registry.markRank(b.type))
 }
 
+/** What the caret-mark helpers need from a `Registry`: which marks are inclusive (`MarkSpec.inclusive`). */
+export interface MarkTypes {
+  isInclusive(type: string): boolean
+}
+
 /**
  * The marks of the text at `point`. At offset 0 of a text whose previous sibling is a text, the
- * caret belongs to the end of that previous text.
+ * caret belongs to the end of that previous text. With `types`, a non-inclusive mark is kept only
+ * when the characters on both sides of the caret have it with equal data (ProseMirror's
+ * `$pos.marks()`): `before` is the text holding the character before the caret, `after` the one
+ * holding the character after it; at a block edge or next to an inline node there is none. With
+ * inclusive marks only, the result is the doc's array, as without `types`.
  */
-function marksAtPoint(doc: DeepReadonly<Doc>, point: Point): Mark[] {
+function marksAtPoint(doc: DeepReadonly<Doc>, point: Point, types?: MarkTypes): Mark[] {
   const node = getNode(doc, point.path)
   if (!isText(node)) throw new Error(`Expected a text node at [${point.path}]`)
   const index = point.path[point.path.length - 1]!
+  const parent = parentPath(point.path)
+  let before: DeepReadonly<TextNode> | null = point.offset > 0 ? node : null
   if (point.offset === 0 && index > 0) {
-    const parent = parentPath(point.path)
     const prev = getNode(doc, [...parent, index - 1])
-    if (isText(prev)) return prev.marks as Mark[]
+    if (isText(prev)) before = prev
   }
   // The doc's own marks (read, or copied by the callers that store them).
-  return node.marks as Mark[]
+  const marks = (before ?? node).marks as Mark[]
+  if (!types || marks.every((m) => types.isInclusive(m.type))) return marks
+  // No character before the caret: a non-inclusive mark of the text after it is not carried.
+  let after: DeepReadonly<TextNode> | null = null
+  if (before) {
+    if (point.offset < node.text.length) after = node
+    else {
+      const next = childrenAt(doc, parent)[index + 1]
+      if (next && isText(next)) after = next
+    }
+  }
+  return marks.filter((m) => types.isInclusive(m.type) || (!!after && (after.marks as Mark[]).some((x) => sameMark(x, m))))
+}
+
+function sameMark(a: Mark, b: Mark): boolean {
+  return a.type === b.type && deepEqualJson(a.data, b.data)
 }
 
 /**
  * The marks every range's start caret has (see `marksAtPoint`), in the first range's order. One
  * range: its caret's marks.
  */
-function sharedMarks(doc: DeepReadonly<Doc>, ranges: readonly SelectionRange[]): Mark[] {
-  const [first = [], ...rest] = ranges.map((r) => marksAtPoint(doc, ordered(r).start))
-  return first.filter((m) => rest.every((ms) => ms.some((x) => x.type === m.type && deepEqualJson(x.data, m.data))))
+function sharedMarks(doc: DeepReadonly<Doc>, ranges: readonly SelectionRange[], types?: MarkTypes): Mark[] {
+  const [first = [], ...rest] = ranges.map((r) => marksAtPoint(doc, ordered(r).start, types))
+  return first.filter((m) => rest.every((ms) => ms.some((x) => sameMark(x, m))))
 }
 
 /**
  * `storedMarks`, else the marks of the text at the selection start (see `marksAtPoint`). With several
  * ranges, the marks every range's start has (the stored marks are one set for the whole selection,
- * so a mark only some carets have is not carried to the others).
+ * so a mark only some carets have is not carried to the others). Pass the editor's `registry` to
+ * apply non-inclusive marks (`MarkSpec.inclusive`); without it, every mark is inclusive.
  */
-export function marksAt(state: MarkStateView): Mark[] {
+export function marksAt(state: MarkStateView, registry?: MarkTypes): Mark[] {
   if (state.storedMarks) return state.storedMarks
   if (!state.selection) return []
-  return sharedMarks(state.doc, state.selection.ranges)
+  return sharedMarks(state.doc, state.selection.ranges, registry)
 }
 
-/** Marks for text inserted at `point` in `tr`: stored marks, else `marksAt` that caret. */
+/** Marks for text inserted at `point` in `tr`: stored marks, else `marksAt` that caret (with `tr.registry`). */
 export function marksAtTr(tr: Transaction, point: Point): Mark[] {
-  return marksAt({ doc: tr.doc, selection: single({ anchor: point, focus: point }), storedMarks: tr.storedMarks })
+  return marksAt({ doc: tr.doc, selection: single({ anchor: point, focus: point }), storedMarks: tr.storedMarks }, tr.registry)
 }
 
 interface Covered {
@@ -114,12 +141,18 @@ export function marksOfRange(doc: DeepReadonly<Doc>, range: Range | SelectionRan
  * True when every selection range has the mark. Per range: collapsed (or covering no characters) →
  * the stored marks, else the marks of the text at its start (`marksAtPoint`); otherwise every text
  * with at least one covered character has a matching mark. Pass the editor's `registry` to ignore
- * texts inside unknown elements and atoms (which are not editable).
+ * texts inside unknown elements and atoms (which are not editable) and, at a caret, to apply
+ * non-inclusive marks (`MarkSpec.inclusive`: a registry without `isInclusive` makes every mark inclusive).
  *
  * A non-collapsed range covering no characters (a block boundary, only an atom) is left out when
  * another range covers characters or is a caret: a mark edit can't change it (see `allHaveMark`).
  */
-export function isMarkActive(state: MarkStateView, type: string, data?: Partial<Data>, registry?: NodeTypes): boolean {
+export function isMarkActive(
+  state: MarkStateView,
+  type: string,
+  data?: Partial<Data>,
+  registry?: NodeTypes & Partial<MarkTypes>,
+): boolean {
   const sel = state.selection
   if (!sel) return false
   return allHaveMark(state, sel.ranges, type, data, registry)
@@ -137,8 +170,9 @@ function allHaveMark(
   ranges: readonly SelectionRange[],
   type: string,
   data: Partial<Data> | undefined,
-  registry: NodeTypes | undefined,
+  registry: (NodeTypes & Partial<MarkTypes>) | undefined,
 ): boolean {
+  const types = registry?.isInclusive ? (registry as MarkTypes) : undefined
   const has = (m: Mark) => matches(m, type, data)
   const checks = ranges.map((range) => {
     const r = ordered(range)
@@ -146,7 +180,7 @@ function allHaveMark(
     const inert = covered.length === 0 && !isCollapsedRange(r)
     // A selected node has no caret marks of its own: only the stored marks count (its caret sits in
     // a neighbouring text, whose marks are not the node's).
-    const caretMarks = () => (range.node ? [] : marksAtPoint(state.doc, r.start))
+    const caretMarks = () => (range.node ? [] : marksAtPoint(state.doc, r.start, types))
     const active =
       covered.length === 0
         ? (state.storedMarks ?? caretMarks()).some(has)
@@ -255,12 +289,12 @@ function eachTarget(
 
 /**
  * Updates the stored marks for the carets `ranges`, starting from the current stored marks, else the
- * marks every caret shares (`sharedMarks`; one caret: `marksAt` it). An update that leaves that set
- * as it is changes nothing (the stored marks keep their reference, null included), so it dispatches
- * nothing.
+ * marks every caret shares (`sharedMarks` with `tr.registry`: a non-inclusive mark only where it is
+ * carried; one caret: `marksAt` it). An update that leaves that set as it is changes nothing (the
+ * stored marks keep their reference, null included), so it dispatches nothing.
  */
 function updateStored(tr: Transaction, ranges: readonly SelectionRange[], update: (marks: Mark[]) => Mark[]): void {
-  const base = tr.storedMarks ?? sharedMarks(tr.doc, ranges)
+  const base = tr.storedMarks ?? sharedMarks(tr.doc, ranges, tr.registry)
   const next = sortMarks(update(base), tr.registry)
   if (!sameMarkSet(next, base)) tr.setStoredMarks(next)
 }

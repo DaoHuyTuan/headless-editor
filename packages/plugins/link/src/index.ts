@@ -5,8 +5,8 @@
  * `target` and `rel` (from `options.rel`) always win. Only safe hrefs are stored (`safeHref`): the
  * policy is part of the data schema, so loads, pastes and `setMark` can never store `javascript:`.
  *
- * The core has no notion of inclusive marks: this plugin keeps a link from growing when typing at
- * either of its ends (see `onBeforeInput`).
+ * The mark is non-inclusive (`MarkSpec.inclusive: false`): text typed, pasted or composed at either
+ * end of a link stays out of it; inside it, it extends the link.
  */
 import { z } from 'zod'
 import {
@@ -21,6 +21,7 @@ import {
   mergeAttrs,
   parentPath,
   pointEquals,
+  safeUrl,
   textEntries,
   toRange,
   transformPoint,
@@ -43,29 +44,15 @@ import { deepEqualJson, FRAGMENT_MIME, marksAt } from '@penline/core/internal'
 
 const NAME = 'link'
 
-const SCHEME_RE = /^([a-z][a-z0-9+.-]*):/i
-const SAFE_SCHEMES = new Set(['http', 'https', 'mailto', 'tel'])
-
-/** The URL as browsers read its scheme: leading/trailing C0 controls and spaces stripped, tabs and newlines removed. */
-function normalizeUrl(url: string): string {
-  // eslint-disable-next-line no-control-regex
-  return url.replace(/^[\u0000- ]+|[\u0000- ]+$/g, '').replace(/[\t\n\r]/g, '')
-}
+const SAFE_SCHEMES = ['http', 'https', 'mailto', 'tel'] as const
 
 /**
  * `href` when it is safe to put in an `<a href>`, else null. Allowed: `http:`, `https:`, `mailto:`,
  * `tel:` and relative URLs (no scheme); everything else (`javascript:`, `data:`, `vbscript:`,
- * `file:`, …) is null. The scheme is read the way browsers do (the image plugin's `safeSrc` rule):
- * after stripping leading/trailing C0 controls and spaces and removing tabs and newlines anywhere.
+ * `file:`, …) is null. The scheme is read the way browsers do (`safeUrl` from `@penline/core`).
  */
-// TODO(core): switch to the shared core `safeUrl` once it lands (planned core branch).
 export function safeHref(href: string): string | null {
-  if (typeof href !== 'string') return null
-  const url = normalizeUrl(href)
-  if (url === '') return null
-  const scheme = SCHEME_RE.exec(url)?.[1]?.toLowerCase()
-  if (scheme === undefined || SAFE_SCHEMES.has(scheme)) return href
-  return null
+  return safeUrl(href, { schemes: SAFE_SCHEMES })
 }
 
 export const LINK_TARGETS = ['_blank', '_self', '_parent', '_top'] as const
@@ -205,7 +192,7 @@ function allowsLink(tr: Transaction, path: Path, name: string): boolean {
 function insertLinked(tr: Transaction, name: string, data: Data, text: string): boolean {
   const sel = tr.selection
   if (!sel || text === '' || !sel.ranges.every((r) => allowsLink(tr, toRange(r).start.path, name))) return false
-  const base = marksAt({ doc: tr.doc, selection: sel, storedMarks: tr.storedMarks }).filter((m) => m.type !== name)
+  const base = marksAt({ doc: tr.doc, selection: sel, storedMarks: tr.storedMarks }, tr.registry).filter((m) => m.type !== name)
   const marks = [...base, { type: name, data }].sort((a, b) => tr.registry.markRank(a.type) - tr.registry.markRank(b.type))
   tr.setStoredMarks(marks)
   tr.insertText(text)
@@ -373,37 +360,6 @@ function autolinkAfterSplit(
   return did && tr.docChanged ? tr : null
 }
 
-// ---------------------------------------------------------------------------------------------
-// Typing at a link's ends
-// ---------------------------------------------------------------------------------------------
-
-/**
- * Before typed text is inserted: when the marks typing would use carry a link and some caret is at
- * an end of that link (the character before or after it is not in the link), the stored marks drop
- * it (a stored-marks-only tr, no ops), so the link does not grow. The stored marks are one set for
- * the whole selection, so with several carets one at an end drops the link for all.
- */
-// TODO(core): replace with `inclusive: false` on the mark spec once core `MarkSpec.inclusive` lands (planned core branch).
-function keepLinkFromGrowing(intent: InputIntent, ctx: { editor: { state: EditorState; createTransaction(): Transaction; dispatch(tr: Transaction): void }; name: string }): void {
-  const state = ctx.editor.state
-  const sel = state.selection
-  if (!sel || isNodeSelection(sel) || state.storedMarks) return
-  if (sel.ranges.some((r) => comparePoint(toRange(r).start, toRange(r).end) !== 0)) return
-  const marks = marksAt(state)
-  const link = marks.find((m) => m.type === ctx.name)
-  if (!link) return
-  const carets = intent.range && sel.ranges.length === 1 ? [toRange(intent.range).start] : sel.ranges.map((r) => r.focus)
-  const atEnd = carets.some((point) => {
-    const { before, after } = sides(state.doc, point)
-    return !before || !after || !sameLink(linkOf(before[0], ctx.name), link) || !sameLink(linkOf(after[0], ctx.name), link)
-  })
-  if (!atEnd) return
-  const tr = ctx.editor.createTransaction()
-  tr.meta.origin = 'input'
-  tr.setStoredMarks(marks.filter((m) => m.type !== ctx.name))
-  ctx.editor.dispatch(tr)
-}
-
 /** A paste of one URL: links the selected ranges, or inserts the URL linked at carets. */
 function pasteUrl(intent: InputIntent, ctx: { editor: { state: EditorState; createTransaction(): Transaction; dispatch(tr: Transaction): void }; name: string; options: LinkOptions }): boolean {
   const dt = intent.dataTransfer
@@ -443,6 +399,8 @@ function relFor(rel: string, target: string | number | undefined): string | unde
 export const link = definePlugin({
   name: NAME,
   mark: {
+    // Text typed at a link's ends stays out of it; inside it, it extends the link.
+    inclusive: false,
     // `title` / `target` are set only when the data has them, so an `HTMLAttributes` default (e.g.
     // `target: '_blank'`) applies to links without one. A `_blank` target always gets `noopener`.
     render: (data, { options }) => {
@@ -546,7 +504,6 @@ export const link = definePlugin({
   appendTransaction: (trs, oldState, _newState, ctx) => autolinkAfterSplit(trs, oldState, ctx),
   onBeforeInput: (intent, ctx) => {
     if (intent.inputType === 'insertFromPaste') return pasteUrl(intent, ctx)
-    if (intent.inputType === 'insertText') keepLinkFromGrowing(intent, ctx)
     return false
   },
   // A click on a link never navigates while editing; Mod-click (Ctrl, or Cmd on a Mac) opens it in a new tab.

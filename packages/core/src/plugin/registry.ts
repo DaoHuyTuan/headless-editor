@@ -266,6 +266,11 @@ export class Registry {
     return this.markRanks.get(type) ?? Number.MAX_SAFE_INTEGER
   }
 
+  /** Whether the mark is inclusive (`MarkSpec.inclusive`, default true); unknown marks are. */
+  isInclusive(type: string): boolean {
+    return this.marks.get(type)?.inclusive !== false
+  }
+
   /** Compiled match for an element type's content; the doc's (`block+`) for `'doc'`. Undefined for unknown types and atoms. */
   contentMatch(type: string): ContentMatch | undefined {
     return type === 'doc' ? this.docMatch : this.matches.get(type)
