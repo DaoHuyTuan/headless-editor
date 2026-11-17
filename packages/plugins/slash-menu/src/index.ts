@@ -248,6 +248,7 @@ function runItem(editor: Editor, item: SlashItem, text: string): void {
  * highlighted item, undo / redo close it.
  */
 const suggestion: Suggestion<SlashItem> = defineSuggestion<SlashItem, never, SlashMenuOptions>({
+  commands: { accept: 'selectSlashItem', move: 'moveSlashSelection', close: 'closeSlashMenu' },
   char: (options) => options.trigger,
   openOn: 'typing',
   items: (ctx, query) => itemsFor(ctx, query),

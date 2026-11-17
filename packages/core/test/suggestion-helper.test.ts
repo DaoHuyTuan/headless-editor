@@ -31,10 +31,13 @@ afterEach(() => {
 })
 
 /** An async suggestion with an inline atom `chip` (like mention). */
-function makeAsync(opts: { allowSpaces?: boolean; enter?: 'always' | 'highlighted'; extras?: boolean; tab?: boolean } = {}) {
+function makeAsync(
+  opts: { allowSpaces?: boolean; enter?: 'always' | 'highlighted'; extras?: boolean; tab?: boolean; name?: string } = {},
+) {
   const requests: Pending[] = []
   const selected: unknown[] = []
   const s: Suggestion<string, string> = defineSuggestion<string, string, { trigger: string }>({
+    commands: { accept: 'acceptChip', move: 'moveChip', close: 'closeChip' },
     char: (o) => o.trigger,
     allowSpaces: opts.allowSpaces,
     enter: opts.enter,
@@ -53,7 +56,7 @@ function makeAsync(opts: { allowSpaces?: boolean; enter?: 'always' | 'highlighte
     },
   })
   const plugin = definePlugin({
-    name: 'chip',
+    name: opts.name ?? 'chip',
     priority: 160,
     node: { kind: 'inline', atom: true },
     options: { trigger: '@' },
@@ -71,6 +74,7 @@ function makeSync(opts: { allowSpaces?: boolean; openOn?: 'caret' | 'typing'; cl
   const runs: string[] = []
   const all = ['alpha', 'beta', 'gamma']
   const s = defineSuggestion<string>({
+    commands: { accept: 'runCmd', move: 'moveCmd', close: 'closeCmd' },
     char: () => opts.trigger ?? '/',
     allowSpaces: opts.allowSpaces,
     openOn: opts.openOn,
@@ -248,6 +252,71 @@ describe('defineSuggestion: async items', () => {
       ['', 'chip', ' '],
       ['@b'],
     ])
+  })
+})
+
+describe('defineSuggestion: commands, abort, shared triggers', () => {
+  it('keys and getSuggestion run the plugin own commands, so an extend override applies', async () => {
+    const { plugin, requests, selected } = makeAsync()
+    const calls: string[] = []
+    const extended = plugin.extend((parent) => ({
+      commands: (ctx) => ({
+        ...parent.commands!(ctx),
+        acceptChip: () => () => {
+          calls.push('accept')
+          return false
+        },
+        moveChip: () => () => {
+          calls.push('move')
+          return false
+        },
+      }),
+    }))
+    const t = mount([extended])
+    t.type('@a')
+    requests[requests.length - 1]!.resolve(['ann', 'al'])
+    await flush()
+    t.key('ArrowDown')
+    t.key('Enter')
+    getSuggestion(t.editor, 'chip')!.accept(1)
+    expect(calls).toEqual(['move', 'accept', 'accept'])
+    expect(selected).toEqual([])
+    expect(stateOf(t.editor, 'chip')).toMatchObject({ open: true, index: 0 })
+  })
+
+  it('Escape or accepting while a request is pending aborts its signal', async () => {
+    const { plugin, requests } = makeAsync()
+    const t = mount([plugin])
+    t.type('@a')
+    const pending = requests[requests.length - 1]!
+    expect(pending.signal?.aborted).toBe(false)
+    t.key('Escape')
+    expect(pending.signal?.aborted).toBe(true)
+    t.type(' @b')
+    const second = requests[requests.length - 1]!
+    expect(second.signal?.aborted).toBe(false)
+    // The close command (a view's close) too.
+    expect(getSuggestion(t.editor, 'chip')!.close()).toBe(true)
+    expect(second.signal?.aborted).toBe(true)
+    // A late response is still ignored.
+    second.resolve(['bob'])
+    await flush()
+    expect(stateOf(t.editor, 'chip').open).toBe(false)
+  })
+
+  it('a trigger dismissed by one suggestion does not open another one with the same trigger', () => {
+    const a = makeAsync({ name: 'chip' })
+    const b = makeAsync({ name: 'chip2' })
+    const t = mount([a.plugin, b.plugin])
+    t.type('@')
+    expect(stateOf(t.editor, 'chip').open).toBe(true)
+    expect(stateOf(t.editor, 'chip2').open).toBe(false)
+    t.key('Escape')
+    t.type('b')
+    expect(stateOf(t.editor, 'chip').open).toBe(false)
+    expect(stateOf(t.editor, 'chip2').open).toBe(false)
+    t.type(' @')
+    expect(stateOf(t.editor, 'chip').open).toBe(true)
   })
 })
 

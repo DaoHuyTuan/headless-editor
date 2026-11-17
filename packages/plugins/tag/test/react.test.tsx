@@ -31,11 +31,15 @@ afterEach(() => {
 
 type View = ComponentType<NodeViewPropsOf<typeof tag>>
 
-function setup({ view = TagView, suggestion = {} }: { view?: View; suggestion?: Omit<TagSuggestionProps, 'editor'> } = {}) {
+function setup({
+  view = TagView,
+  suggestion = {},
+  wrap = (p) => p,
+}: { view?: View; suggestion?: Omit<TagSuggestionProps, 'editor'>; wrap?: (p: typeof tag) => typeof tag } = {}) {
   const requests: Request[] = []
   const items = vi.fn((query: string) => new Promise<TagItem[]>((resolve) => requests.push({ query, resolve })))
   const onCreate = vi.fn()
-  const plugins = [paragraph, tag.configure({ items, onCreate })] as const
+  const plugins = [paragraph, wrap(tag.configure({ items, onCreate }))] as const
   let editor!: Editor<typeof plugins>
   function Harness() {
     const e = useEditor({
@@ -113,6 +117,42 @@ describe('TagView', () => {
 })
 
 describe('TagSuggestion', () => {
+  it('runs extend overrides: acceptSuggestion on Enter, insertTag / createTag on a click', async () => {
+    const calls: string[] = []
+    const t = setup({
+      wrap: (p) =>
+        p.extend((parent) => ({
+          commands: (ctx) => ({
+            ...parent.commands!(ctx),
+            acceptSuggestion: () => () => {
+              calls.push('accept')
+              return false
+            },
+            insertTag: (item: TagItem) => () => {
+              calls.push(`insert:${item.label}`)
+              return false
+            },
+            createTag: (label: string) => () => {
+              calls.push(`create:${label}`)
+              return false
+            },
+          }),
+        })) as unknown as typeof tag,
+    })
+    t.type('#b')
+    await t.resolve([bug])
+    act(() => {
+      t.root.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }))
+    })
+    const options = () => [...t.popup()!.querySelectorAll('[role=option]')]
+    for (const i of [0, 1])
+      act(() => {
+        options()[i]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      })
+    expect(calls).toEqual(['accept', 'insert:bug', 'create:b'])
+    expect(t.state().open).toBe(true)
+  })
+
   it('is not rendered while closed', () => {
     expect(setup().popup()).toBeNull()
   })

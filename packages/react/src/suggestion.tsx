@@ -29,18 +29,18 @@ type ItemOf<P> = StateOf<P> extends SuggestionState<infer I, infer _E> ? I : unk
 /** The extra entry type of a suggestion plugin. */
 type ExtraOf<P> = StateOf<P> extends SuggestionState<infer _I, infer E> ? E : never
 
-/** A run of items of one group (`UseSuggestionOptions.groupOf`), with their index among the entries. @experimental */
-export interface SuggestionGroup<Item> {
+/** A run of items of one group (`UseSuggestionPopupOptions.groupOf`), with their index among the entries. @experimental */
+export interface SuggestionPopupGroup<Item> {
   /** The group of its items; undefined for ungrouped items. */
   label: string | undefined
   items: { item: Item; index: number }[]
 }
 
 /**
- * What `useSuggestion` returns: the popup state, its position and the props of its elements.
+ * What `useSuggestionPopup` returns: the popup state, its position and the props of its elements.
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
-export interface SuggestionApi<Item = unknown, Extra = never> {
+export interface SuggestionPopupApi<Item = unknown, Extra = never> {
   open: boolean
   query: string
   /** Whether the results of `query` are still awaited. */
@@ -51,7 +51,7 @@ export interface SuggestionApi<Item = unknown, Extra = never> {
   /** `items` then `extras`, in the order of their indexes. */
   entries: readonly SuggestionEntry<Item, Extra>[]
   /** `items` split into runs of one group (one unlabelled group without `groupOf`). */
-  groups: SuggestionGroup<Item>[]
+  groups: SuggestionPopupGroup<Item>[]
   /** The highlighted entry, -1 for none. */
   index: number
   /** Viewport coords of the trigger (`editor.coordsAt(range.start)`); null while closed or unmounted. */
@@ -74,17 +74,23 @@ export interface SuggestionApi<Item = unknown, Extra = never> {
 }
 
 /** @experimental */
-export interface UseSuggestionOptions<Item> {
+export interface UseSuggestionPopupOptions<Item, Extra = never> {
   /** The listbox's accessible name (`aria-label`). */
   ariaLabel?: string
   /** The group of an item, for `groups` (the plugin should keep a group's items together). */
   groupOf?: (item: Item) => string | undefined
+  /**
+   * What `select(i)` (and an item's `mousedown`) runs, e.g. `editor.commands.insertMention(user)`.
+   * Default: the plugin's accept command (`getSuggestion(editor, name).accept(i)`).
+   */
+  onSelect?: (entry: SuggestionEntry<Item, Extra>, index: number) => void
 }
 
-const ROOT_ATTRS = ['aria-expanded', 'aria-haspopup', 'aria-autocomplete', 'aria-controls', 'aria-activedescendant']
+/** `useLayoutEffect` in a browser, `useEffect` on the server (no SSR warning). */
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
-function groupsOf<Item>(items: readonly Item[], groupOf: ((item: Item) => string | undefined) | undefined): SuggestionGroup<Item>[] {
-  const groups: SuggestionGroup<Item>[] = []
+function groupsOf<Item>(items: readonly Item[], groupOf: ((item: Item) => string | undefined) | undefined): SuggestionPopupGroup<Item>[] {
+  const groups: SuggestionPopupGroup<Item>[] = []
   items.forEach((item, index) => {
     const group = groupOf?.(item)
     const label = typeof group === 'string' ? group : undefined
@@ -99,18 +105,20 @@ function groupsOf<Item>(items: readonly Item[], groupOf: ((item: Item) => string
  * The behaviour of a suggestion popup for `plugin`, a plugin built with `defineSuggestion` (from
  * `@penline/core`; its state is read by the plugin's name). Re-renders on the plugin's state changes,
  * and while open on any scroll (of the page or a scrolling ancestor) or window resize, so `coords`
- * follow the trigger. While open, the editor root gets `aria-expanded="true"`,
- * `aria-haspopup="listbox"`, `aria-autocomplete="list"`, `aria-controls` (the list) and, while an
- * entry is highlighted, `aria-activedescendant`; the highlighted option is scrolled into view. Item
- * `mousedown` selects and prevents its default, so the editor keeps the focus (a blur would close the
- * popup).
+ * follow the trigger. While open, the editor root gets `aria-haspopup="listbox"`,
+ * `aria-autocomplete="list"`, `aria-controls` (the list) and, while an entry is highlighted,
+ * `aria-activedescendant` (no `aria-expanded`: ARIA 1.2 does not allow it on a textbox); closing
+ * restores the values the root had. The highlighted option is scrolled into view. Item `mousedown`
+ * selects (`onSelect`, default the plugin's accept command, an `extend` override included) and
+ * prevents its default, so the editor keeps the focus (a blur would close the popup). `close` runs
+ * the plugin's close command.
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
-export function useSuggestion<P extends AnyPlugin>(
+export function useSuggestionPopup<P extends AnyPlugin>(
   editor: AnyEditor,
   plugin: P,
-  { ariaLabel, groupOf }: UseSuggestionOptions<ItemOf<P>> = {},
-): SuggestionApi<ItemOf<P>, ExtraOf<P>> {
+  { ariaLabel, groupOf, onSelect }: UseSuggestionPopupOptions<ItemOf<P>, ExtraOf<P>> = {},
+): SuggestionPopupApi<ItemOf<P>, ExtraOf<P>> {
   type Item = ItemOf<P>
   type Extra = ExtraOf<P>
   const name = plugin.name
@@ -142,13 +150,20 @@ export function useSuggestion<P extends AnyPlugin>(
   useEffect(() => {
     const root = editor.view?.root
     if (!root || !open) return
-    root.setAttribute('aria-expanded', 'true')
-    root.setAttribute('aria-haspopup', 'listbox')
-    root.setAttribute('aria-autocomplete', 'list')
-    root.setAttribute('aria-controls', listId)
-    if (active) root.setAttribute('aria-activedescendant', active)
+    const attrs: Record<string, string> = {
+      'aria-haspopup': 'listbox',
+      'aria-autocomplete': 'list',
+      'aria-controls': listId,
+      ...(active ? { 'aria-activedescendant': active } : {}),
+    }
+    // Only what this effect set is undone, back to the values the root had before.
+    const previous = Object.keys(attrs).map((attr) => [attr, root.getAttribute(attr)] as const)
+    for (const [attr, value] of Object.entries(attrs)) root.setAttribute(attr, value)
     return () => {
-      for (const attr of ROOT_ATTRS) root.removeAttribute(attr)
+      for (const [attr, value] of previous) {
+        if (value === null) root.removeAttribute(attr)
+        else root.setAttribute(attr, value)
+      }
     }
   }, [editor, listId, open, active])
   // Keep the highlighted option visible in a scrolling popup (after the render that moved it).
@@ -157,13 +172,16 @@ export function useSuggestion<P extends AnyPlugin>(
     const option = document.getElementById(active)
     if (option && typeof option.scrollIntoView === 'function') option.scrollIntoView({ block: 'nearest' })
   }, [active])
-  const select = (i: number) => {
-    if (Number.isInteger(i) && i >= 0 && i < count) getSuggestion(editor, name)?.accept(i)
-  }
   const entries: SuggestionEntry<Item, Extra>[] = [
     ...items.map((item): SuggestionEntry<Item, Extra> => ({ type: 'item', item })),
     ...extras.map((extra): SuggestionEntry<Item, Extra> => ({ type: 'extra', extra })),
   ]
+  const select = (i: number) => {
+    const entry = Number.isInteger(i) && i >= 0 ? entries[i] : undefined
+    if (!entry) return
+    if (onSelect) onSelect(entry, i)
+    else getSuggestion(editor, name)?.accept(i)
+  }
   const groups = groupsOf(items, groupOf)
   return {
     open,
@@ -196,66 +214,66 @@ export function useSuggestion<P extends AnyPlugin>(
 }
 
 /**
- * What the parts read from the API they are given: a `SuggestionApi`, or a plugin's API built on one
+ * What the parts read from the API they are given: a `SuggestionPopupApi`, or a plugin's API built on one
  * (its own entry types, extra item props).
  * @experimental
  */
-export type SuggestionPartsApi = Pick<
+export type SuggestionPopupPartsApi = Pick<
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  SuggestionApi<any, any>,
+  SuggestionPopupApi<any, any>,
   'open' | 'coords' | 'groups' | 'listProps' | 'groupProps' | 'groupLabelId' | 'itemProps'
 >
 
-const SuggestionContext = createContext<SuggestionPartsApi | null>(null)
+const PopupContext = createContext<SuggestionPopupPartsApi | null>(null)
 
 /**
- * The API provided by `SuggestionParts.Popup` (its `value`), for replacement parts. Throws outside a
+ * The API provided by `SuggestionPopupParts.Popup` (its `value`), for replacement parts. Throws outside a
  * popup (with `message` when given).
  * @experimental Level 3 customization API; may change after M3 without a deprecation cycle.
  */
-export function useSuggestionContext<A extends SuggestionPartsApi = SuggestionApi<unknown, unknown>>(message?: string): A {
-  const value = useContext(SuggestionContext)
-  if (!value) throw new Error(message ?? '@penline/react: suggestion parts must be rendered inside <SuggestionParts.Popup>')
+export function useSuggestionPopupContext<A extends SuggestionPopupPartsApi = SuggestionPopupApi<unknown, unknown>>(message?: string): A {
+  const value = useContext(PopupContext)
+  if (!value) throw new Error(message ?? '@penline/react: suggestion parts must be rendered inside <SuggestionPopupParts.Popup>')
   return value as A
 }
 
 /** @experimental */
-export interface SuggestionPartProps {
+export interface SuggestionPopupPartProps {
   className?: string
   children?: ReactNode
 }
 
 /** @experimental */
-export interface SuggestionPopupProps extends SuggestionPartProps {
+export interface SuggestionPopupRootProps extends SuggestionPopupPartProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  value: SuggestionPartsApi
+  value: SuggestionPopupPartsApi
   /** The stable attribute of the popup element (`data-penline-mention-suggestion`). Default `data-penline-suggestion`. */
   attr?: string
 }
 
 /** @experimental */
-export interface SuggestionListProps extends SuggestionPartProps {
+export interface SuggestionPopupListProps extends SuggestionPopupPartProps {
   /** The element. Default `div`. */
   as?: 'div' | 'ul'
 }
 
 /** @experimental */
-export interface SuggestionGroupProps extends SuggestionPartProps {
-  /** The group's position in `SuggestionApi.groups`. */
+export interface SuggestionPopupGroupProps extends SuggestionPopupPartProps {
+  /** The group's position in `SuggestionPopupApi.groups`. */
   group: number
   /** Class of the label element. */
   labelClassName?: string
 }
 
 /** @experimental */
-export interface SuggestionItemProps extends SuggestionPartProps {
+export interface SuggestionPopupItemProps extends SuggestionPopupPartProps {
   index: number
   /** The element. Default `div`. */
   as?: 'div' | 'li'
 }
 
 /** @experimental */
-export interface SuggestionStatusProps {
+export interface SuggestionPopupStatusProps {
   /** The stable attribute of the region. Default `data-penline-suggestion-status`. */
   attr?: string
   /** What is announced; render it only when it applies (e.g. "No results" while nothing matches). */
@@ -275,11 +293,11 @@ const VISUALLY_HIDDEN = {
   border: 0,
 } as const
 
-function Popup({ value, attr = 'data-penline-suggestion', className, children }: SuggestionPopupProps) {
+function Popup({ value, attr = 'data-penline-suggestion', className, children }: SuggestionPopupRootProps) {
   const ref = useRef<HTMLDivElement | null>(null)
   const [above, setAbove] = useState(false)
   // Below the trigger, unless the popup would overflow the viewport bottom and fits above it.
-  useLayoutEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     const el = ref.current
     if (!el || !value.coords || typeof window === 'undefined') return
     const height = el.offsetHeight
@@ -291,7 +309,7 @@ function Popup({ value, attr = 'data-penline-suggestion', className, children }:
     ? { top: value.coords.top, transform: 'translateY(-100%)' }
     : { top: value.coords.bottom }
   return createPortal(
-    <SuggestionContext.Provider value={value}>
+    <PopupContext.Provider value={value}>
       <div
         ref={ref}
         {...{ [attr]: '' }}
@@ -305,13 +323,13 @@ function Popup({ value, attr = 'data-penline-suggestion', className, children }:
       >
         {children}
       </div>
-    </SuggestionContext.Provider>,
+    </PopupContext.Provider>,
     document.body,
   )
 }
 
 /**
- * The parts of a suggestion popup, for `useSuggestion`'s API. `Popup` renders (while open and
+ * The parts of a suggestion popup, for `useSuggestionPopup`'s API. `Popup` renders (while open and
  * positioned) a `<div {attr} data-open data-placement>` with `position: fixed` below the trigger (above
  * it, `data-placement="top"`, when it would overflow the viewport bottom), through a portal to
  * `document.body` (its `mousedown` default is prevented, so pressing on it keeps the focus in the
@@ -321,18 +339,18 @@ function Popup({ value, attr = 'data-penline-suggestion', className, children }:
  * (`role="status"`): render it always (outside `Popup`), so what appears in it is announced.
  * @experimental Level 3 customization API; may change after M3 without a deprecation cycle.
  */
-export const SuggestionParts = {
+export const SuggestionPopupParts = {
   Popup,
-  List({ as = 'div', className, children }: SuggestionListProps) {
+  List({ as = 'div', className, children }: SuggestionPopupListProps) {
     const Tag = as
     return (
-      <Tag {...useSuggestionContext().listProps} className={className}>
+      <Tag {...useSuggestionPopupContext().listProps} className={className}>
         {children}
       </Tag>
     )
   },
-  Group({ group, className, labelClassName, children }: SuggestionGroupProps) {
-    const api = useSuggestionContext()
+  Group({ group, className, labelClassName, children }: SuggestionPopupGroupProps) {
+    const api = useSuggestionPopupContext()
     const label = api.groups[group]?.label
     return (
       <div {...api.groupProps(group)} className={className}>
@@ -345,22 +363,22 @@ export const SuggestionParts = {
       </div>
     )
   },
-  Item({ index, as = 'div', className, children }: SuggestionItemProps) {
+  Item({ index, as = 'div', className, children }: SuggestionPopupItemProps) {
     const Tag = as
     return (
-      <Tag {...useSuggestionContext().itemProps(index)} className={className}>
+      <Tag {...useSuggestionPopupContext().itemProps(index)} className={className}>
         {children}
       </Tag>
     )
   },
-  Empty({ className, children }: SuggestionPartProps) {
+  Empty({ className, children }: SuggestionPopupPartProps) {
     return (
       <div data-part="empty" className={className}>
         {children}
       </div>
     )
   },
-  Status({ attr = 'data-penline-suggestion-status', children }: SuggestionStatusProps) {
+  Status({ attr = 'data-penline-suggestion-status', children }: SuggestionPopupStatusProps) {
     return (
       <div {...{ [attr]: '' }} role="status" aria-live="polite" style={VISUALLY_HIDDEN}>
         {children}

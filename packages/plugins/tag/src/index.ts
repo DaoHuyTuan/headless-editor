@@ -222,6 +222,7 @@ function insertData(ctx: AnySuggestionContext, tr: Transaction, data: TagData | 
  * so `#42⏎` or `issue #⏎` makes a new line. Tab accepts (the first entry when none is highlighted).
  */
 const suggestion: Suggestion<TagItem, string> = defineSuggestion<TagItem, string, TagOptions>({
+  commands: { accept: 'acceptSuggestion', move: 'moveSuggestion', close: 'closeSuggestion' },
   char: (options) => options.trigger,
   enabled: (ctx) => typeof ctx.options.items === 'function' || ctx.options.allowCreate !== false,
   isItem: (i): i is TagItem => typeof i === 'object' && i !== null && validLabel((i as TagItem).label),

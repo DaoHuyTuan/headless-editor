@@ -3,15 +3,17 @@ import type { AnyPlugin, Editor, NodeViewPropsOf } from '@penline/core'
 import {
   dataAttrs,
   resolveParts,
-  SuggestionParts as Parts,
-  useSuggestion,
-  useSuggestionContext as useContextOf,
-  type SuggestionApi as GenericApi,
+  SuggestionPopupParts as Parts,
+  useSuggestionPopup,
+  useSuggestionPopupContext as useContextOf,
+  type SuggestionPopupApi as GenericApi,
   type ViewCustomization,
 } from '@penline/react'
 import { tag, TAG_COLORS, tagData, type TagItem } from './index'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
+/** The tag commands, reached on an editor typed with any plugin list (the plugin name is `tag`). */
+type TagEditor = Editor<readonly [typeof tag]>
 
 // ---------------------------------------------------------------------------------------------
 // Tag view
@@ -133,15 +135,22 @@ export interface TagSuggestionApi {
 type FullApi = Omit<GenericApi<TagItem, string>, 'entries' | 'itemProps'> & TagSuggestionApi
 
 /**
- * The tag suggestion popup's behaviour: `useSuggestion` of `@penline/react` for the `tag` plugin
+ * The tag suggestion popup's behaviour: `useSuggestionPopup` of `@penline/react` for the `tag` plugin
  * (re-renders on tag plugin state changes and, while open, on scroll and resize; sets
- * `aria-expanded`, `aria-haspopup`, `aria-autocomplete`, `aria-controls` / `aria-activedescendant` on
- * the editor root while open; item `mousedown` selects and prevents its default, so the editor keeps
- * the focus), with the create entry as a `TagEntry` and `data-create` on its option.
+ * `aria-haspopup`, `aria-autocomplete`, `aria-controls` / `aria-activedescendant` on the editor root
+ * while open; item `mousedown` runs `insertTag` or `createTag` and prevents its default, so the editor
+ * keeps the focus; `close` runs `closeSuggestion`), with the create entry as a `TagEntry` and
+ * `data-create` on its option.
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
 export function useTagSuggestion(editor: AnyEditor): TagSuggestionApi {
-  const api = useSuggestion(editor, tag)
+  const commands = (editor as unknown as TagEditor).commands
+  const api = useSuggestionPopup(editor, tag, {
+    onSelect: (entry) => {
+      if (entry.type === 'item') commands.insertTag(entry.item)
+      else commands.createTag(entry.extra)
+    },
+  })
   const entries: TagEntry[] = api.entries.map((e) =>
     e.type === 'item' ? { type: 'item', item: e.item } : { type: 'create', label: e.extra },
   )
@@ -170,7 +179,7 @@ export interface TagSuggestionItemProps extends TagSuggestionPartProps {
 }
 
 /**
- * The parts of the tag suggestion popup (`SuggestionParts` of `@penline/react`). `Popup` renders
+ * The parts of the tag suggestion popup (`SuggestionPopupParts` of `@penline/react`). `Popup` renders
  * (while open and positioned) a `<div data-penline-tag-suggestion data-open data-placement>` with
  * `position: fixed` below the trigger (above it when it would overflow the viewport bottom), through a
  * portal to `document.body` (its `mousedown` default is prevented), and provides the API to `List`

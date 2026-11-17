@@ -119,6 +119,7 @@ function insertUser(ctx: AnySuggestionContext, tr: Transaction, user: User): boo
 
 /** The popup: `fetchUsers` feeds it, accepting inserts the user (see `mention`). */
 const suggestion: Suggestion<User> = defineSuggestion<User, never, MentionOptions>({
+  commands: { accept: 'acceptSuggestion', move: 'moveSuggestion', close: 'closeSuggestion' },
   char: (options) => options.trigger,
   enabled: (ctx) => typeof ctx.options.fetchUsers === 'function',
   isItem: isUser,

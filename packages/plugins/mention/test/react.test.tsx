@@ -41,14 +41,17 @@ function setup({
   view = MentionView,
   suggestion = {},
   renderUser,
+  wrap = (p) => p,
 }: {
   view?: View
   suggestion?: Omit<MentionSuggestionProps, 'editor'>
   renderUser?: (u: User) => string
+  /** Replaces the configured plugin (e.g. by an extended one). */
+  wrap?: (p: typeof mention) => typeof mention
 } = {}) {
   const requests: Request[] = []
   const fetchUsers = vi.fn((query: string) => new Promise<User[]>((resolve) => requests.push({ query, resolve })))
-  const plugins = [paragraph, mention.configure({ fetchUsers, renderUser })] as const
+  const plugins = [paragraph, wrap(mention.configure({ fetchUsers, renderUser }))] as const
   let editor!: Editor<typeof plugins>
   function Harness() {
     const e = useEditor({
@@ -183,6 +186,44 @@ describe('MentionView', () => {
 })
 
 describe('MentionSuggestion', () => {
+  it('runs extend overrides: acceptSuggestion on Enter, insertMention on a click, closeSuggestion on Esc', async () => {
+    const calls: string[] = []
+    const t = setup({
+      wrap: (p) =>
+        p.extend((parent) => ({
+          commands: (ctx) => ({
+            ...parent.commands!(ctx),
+            acceptSuggestion: () => () => {
+              calls.push('accept')
+              return false
+            },
+            insertMention: (u: User) => () => {
+              calls.push(`insert:${u.id}`)
+              return false
+            },
+            closeSuggestion: () => () => {
+              calls.push('close')
+              return false
+            },
+          }),
+        })) as unknown as typeof mention,
+    })
+    t.type('@')
+    await t.resolve([ann, bob])
+    act(() => {
+      t.root.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' }))
+    })
+    const option = t.popup()!.querySelectorAll('[role=option]')[1]!
+    act(() => {
+      option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    act(() => {
+      t.root.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' }))
+    })
+    expect(calls).toEqual(['accept', 'insert:u2', 'close'])
+    expect(t.state().open).toBe(true)
+  })
+
   it('is not rendered while closed', () => {
     const t = setup()
     expect(t.popup()).toBeNull()

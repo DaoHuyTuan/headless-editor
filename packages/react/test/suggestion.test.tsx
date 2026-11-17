@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { definePlugin, defineSuggestion, type Editor } from '@penline/core'
 import { doc, el, sel, txt } from '@penline/core/testing'
 import { paragraph } from '@penline/paragraph'
-import { EditorContent, SuggestionParts, useEditor, useSuggestion } from '../src/index'
+import { EditorContent, SuggestionPopupParts, useEditor, useSuggestionPopup } from '../src/index'
 
 afterEach(() => {
   cleanup()
@@ -22,6 +22,7 @@ const ALL: Cmd[] = [{ id: 'one', group: 'A' }, { id: 'two', group: 'A' }, { id: 
 const picked: string[] = []
 
 const cmdSuggestion = defineSuggestion<Cmd, string, { trigger: string }>({
+  commands: { accept: 'acceptCmd', move: 'moveCmd', close: 'closeCmd' },
   char: (o) => o.trigger,
   items: (_ctx, query) => ALL.filter((c) => c.id.includes(query)),
   extraEntries: (_ctx, query, items) => (items.length === 0 && query !== '' ? [`make ${query}`] : []),
@@ -40,7 +41,7 @@ const cmd = definePlugin({
   options: { trigger: '/' },
   commands: (ctx) => {
     const c = cmdSuggestion.commands(ctx)
-    return { closeCmd: c.close }
+    return { closeCmd: c.close, moveCmd: c.move, acceptCmd: c.accept }
   },
   ...cmdSuggestion.spec,
 })
@@ -48,32 +49,32 @@ const cmd = definePlugin({
 const COORDS = { left: 40, top: 300, bottom: 318 }
 
 function Popup({ editor }: { editor: Editor<readonly [typeof paragraph, typeof cmd]> }) {
-  const api = useSuggestion(editor, cmd, { ariaLabel: 'Commands', groupOf: (c) => c.group })
+  const api = useSuggestionPopup(editor, cmd, { ariaLabel: 'Commands', groupOf: (c) => c.group })
   return (
     <>
-      <SuggestionParts.Popup value={api} attr="data-test-popup">
+      <SuggestionPopupParts.Popup value={api} attr="data-test-popup">
         {api.entries.length === 0 ? (
-          <SuggestionParts.Empty>Nothing</SuggestionParts.Empty>
+          <SuggestionPopupParts.Empty>Nothing</SuggestionPopupParts.Empty>
         ) : (
-          <SuggestionParts.List>
+          <SuggestionPopupParts.List>
             {api.groups.map((g, gi) => (
-              <SuggestionParts.Group key={gi} group={gi}>
+              <SuggestionPopupParts.Group key={gi} group={gi}>
                 {g.items.map(({ item, index }) => (
-                  <SuggestionParts.Item key={item.id} index={index}>
+                  <SuggestionPopupParts.Item key={item.id} index={index}>
                     {item.id}
-                  </SuggestionParts.Item>
+                  </SuggestionPopupParts.Item>
                 ))}
-              </SuggestionParts.Group>
+              </SuggestionPopupParts.Group>
             ))}
             {api.extras.map((x, i) => (
-              <SuggestionParts.Item key={x} index={api.items.length + i}>
+              <SuggestionPopupParts.Item key={x} index={api.items.length + i}>
                 {x}
-              </SuggestionParts.Item>
+              </SuggestionPopupParts.Item>
             ))}
-          </SuggestionParts.List>
+          </SuggestionPopupParts.List>
         )}
-      </SuggestionParts.Popup>
-      <SuggestionParts.Status attr="data-test-status">{api.open && api.entries.length === 0 ? 'Nothing' : null}</SuggestionParts.Status>
+      </SuggestionPopupParts.Popup>
+      <SuggestionPopupParts.Status attr="data-test-status">{api.open && api.entries.length === 0 ? 'Nothing' : null}</SuggestionPopupParts.Status>
     </>
   )
 }
@@ -110,7 +111,7 @@ function setup() {
   return { editor: () => editor, root, type, key, popup: () => document.body.querySelector('[data-test-popup]') as HTMLElement | null }
 }
 
-describe('useSuggestion + SuggestionParts', () => {
+describe('useSuggestionPopup + SuggestionPopupParts', () => {
   it('renders the popup below the trigger with listbox, groups and options; ARIA on the editor root while open', () => {
     const t = setup()
     expect(t.popup()).toBeNull()
@@ -132,13 +133,25 @@ describe('useSuggestion + SuggestionParts', () => {
       autocomplete: t.root.getAttribute('aria-autocomplete'),
       controls: t.root.getAttribute('aria-controls'),
       active: t.root.getAttribute('aria-activedescendant'),
-    }).toEqual({ expanded: 'true', haspopup: 'listbox', autocomplete: 'list', controls: list.id, active: options[0]!.id })
+    }).toEqual({ expanded: null, haspopup: 'listbox', autocomplete: 'list', controls: list.id, active: options[0]!.id })
     t.key('ArrowDown')
     expect(t.root.getAttribute('aria-activedescendant')).toBe(options[1]!.id)
     t.key('Escape')
     expect(t.popup()).toBeNull()
     for (const a of ['aria-expanded', 'aria-haspopup', 'aria-autocomplete', 'aria-controls', 'aria-activedescendant'])
       expect(t.root.hasAttribute(a)).toBe(false)
+  })
+
+  it('closing restores the root attributes it found, and leaves the others alone', () => {
+    const t = setup()
+    t.root.setAttribute('aria-controls', 'mine')
+    t.root.setAttribute('aria-describedby', 'help')
+    t.type('/')
+    expect(t.root.getAttribute('aria-controls')).not.toBe('mine')
+    t.key('Escape')
+    expect(t.root.getAttribute('aria-controls')).toBe('mine')
+    expect(t.root.getAttribute('aria-describedby')).toBe('help')
+    expect(t.root.hasAttribute('aria-haspopup')).toBe(false)
   })
 
   it('an extra entry is not highlighted (no active descendant); a click on an option selects it', () => {

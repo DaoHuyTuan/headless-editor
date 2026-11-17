@@ -202,9 +202,27 @@ export interface AnySuggestionContext {
   name: string
   readonly options: unknown
   getState(): unknown
+  /** The plugin's own bound commands (those of the effective plugin, `extend` overrides included). */
+  readonly commands?: unknown
+}
+
+/** The names under which the plugin registers `Suggestion.commands(ctx)`'s factories. */
+export interface SuggestionCommandNames {
+  /** The name of the `accept(index?)` command (e.g. `acceptSuggestion`). */
+  accept: string
+  /** The name of the `move(delta)` command. */
+  move: string
+  /** The name of the `close()` command. */
+  close: string
 }
 
 export interface SuggestionConfig<Item, Extra, O> {
+  /**
+   * The names the plugin gives `Suggestion.commands(ctx)`'s factories in its `commands`. Keys and views
+   * run these commands of the plugin (`ctx.commands[name]`), so a plugin extended with an override of
+   * one of them changes what Enter, the arrows, Escape and a click do.
+   */
+  commands: SuggestionCommandNames
   /**
    * The trigger, read from the plugin's options on every refresh (`(o) => o.trigger`). Anything but
    * a non-empty string opens nothing. Meant to be one character without whitespace (see `findTrigger`).
@@ -444,6 +462,10 @@ interface Registered {
   destroyed: boolean
   /** Aborts the pending request. */
   controller: AbortController | null
+  /** The `requestId` the pending request answers. */
+  requestId: number
+  /** Stops listening to the editor's transactions. */
+  unsubscribe: () => void
   /** Whether the last `items` call answered synchronously (then every refresh asks again). */
   sync: boolean
   refresh(tr: Transaction | null): void
@@ -475,17 +497,22 @@ export function getSuggestion(editor: Editor, name: string): SuggestionHandle | 
   return registries.get(editor)?.get(name)?.handle
 }
 
-/** Runs `command` as a bound command does (fresh tr, origin `command`, dispatched when it applies). */
-function runCommand(editor: Editor, command: Command): boolean {
-  const tr = editor.createTransaction()
-  tr.meta.origin = 'command'
-  const ok = command({ tr, state: editor.state, editor })
-  if (ok && (tr.ops.length > 0 || tr.storedMarks !== editor.state.storedMarks)) {
-    const before = editor.state
-    editor.dispatch(tr)
-    if (editor.state === before) return false
+/**
+ * Whether a trigger at `start` was dismissed by any suggestion of `editor` (two plugins may share a
+ * trigger: closing one with Esc must not let the other open there).
+ */
+function dismissedByAny(editor: Editor, start: Point): boolean {
+  for (const name of registryOf(editor).keys()) {
+    const st = editor.state.pluginStates.get(name) as { dismissed?: readonly Range[] } | undefined
+    if (st?.dismissed && isDismissed(st.dismissed, start)) return true
   }
-  return ok
+  return false
+}
+
+/** Runs the plugin's own bound command `name` (false when the plugin has none by that name). */
+function runOwn(ctx: AnySuggestionContext, name: string, ...args: unknown[]): boolean {
+  const fn = (ctx.commands as Record<string, unknown> | undefined)?.[name]
+  return typeof fn === 'function' && (fn as (...a: unknown[]) => unknown)(...args) === true
 }
 
 /**
@@ -585,19 +612,30 @@ export function defineSuggestion<Item, Extra = never, O = any>(
     const map = registryOf(ctx.editor)
     let reg = map.get(ctx.name)
     if (!reg || reg.ctx !== ctx) {
-      const commands = factories(ctx)
-      reg = {
+      const names = config.commands
+      const created: Registered = {
         ctx,
         destroyed: false,
         controller: null,
+        requestId: -1,
         sync: false,
         refresh: (tr) => refresh(ctx, tr),
+        // The plugin's own commands, so an `extend` override of one applies to keys and views too.
         handle: {
-          accept: (index) => runCommand(ctx.editor, commands.accept(index)),
-          move: (delta) => runCommand(ctx.editor, commands.move(delta)),
-          close: () => runCommand(ctx.editor, commands.close()),
+          accept: (index) => runOwn(ctx, names.accept, ...(index === undefined ? [] : [index])),
+          move: (delta) => runOwn(ctx, names.move, delta),
+          close: () => runOwn(ctx, names.close),
         },
+        unsubscribe: () => {},
       }
+      // A committed tr that closed the popup or moved on to another query (Esc, accepting, a blur)
+      // aborts the request it no longer waits for.
+      created.unsubscribe = ctx.editor.on('transaction', () => {
+        if (!created.controller) return
+        const st = getState(ctx)
+        if (!st.open || st.requestId !== created.requestId) abort(created)
+      })
+      reg = created
       map.set(ctx.name, reg)
     }
     return reg
@@ -742,7 +780,8 @@ export function defineSuggestion<Item, Extra = never, O = any>(
         ? findTrigger(state, { char, allowSpaces: config.allowSpaces, registry: editor.registry })
         : null
     if (match && !allowed(ctx, match, state.doc)) match = null
-    if (match && isDismissed(st.dismissed, match.range.start)) match = null
+    // Dismissed here, or by another suggestion with the same trigger (Esc on one must not open the other).
+    if (match && dismissedByAny(editor, match.range.start)) match = null
     const sameTrigger = st.open && st.range !== null && match !== null && pointEquals(st.range.start, match.range.start)
     // Opening, or moving to another trigger, needs the trigger just typed; the open one just updates.
     if (match && config.openOn === 'typing' && !sameTrigger && !typedTrigger(tr, match.query)) match = null
@@ -782,6 +821,8 @@ export function defineSuggestion<Item, Extra = never, O = any>(
       return
     }
     reg.sync = false
+    // The id the open tr gives this query, so the transaction listener keeps this request alive.
+    reg.requestId = st.requestId + 1
     dispatchMeta(editor, ctx.name, { type: 'open', range, query })
     const next = getState(ctx)
     if (!next.open || next.requestId === st.requestId) {
@@ -902,6 +943,7 @@ export function defineSuggestion<Item, Extra = never, O = any>(
       const reg = register(ctx)
       reg.destroyed = true
       abort(reg)
+      reg.unsubscribe()
     },
     decorations: (state, ctx) => {
       const st = state.pluginStates.get(ctx.name) as St | undefined

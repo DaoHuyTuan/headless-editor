@@ -3,16 +3,18 @@ import type { AnyPlugin, Editor, NodeViewPropsOf } from '@penline/core'
 import {
   dataAttrs,
   resolveParts,
-  SuggestionParts as Parts,
+  SuggestionPopupParts as Parts,
   useEditorState,
-  useSuggestion as useSuggestionOf,
-  useSuggestionContext as useContextOf,
-  type SuggestionApi as GenericApi,
+  useSuggestionPopup as useSuggestionOf,
+  useSuggestionPopupContext as useContextOf,
+  type SuggestionPopupApi as GenericApi,
   type ViewCustomization,
 } from '@penline/react'
 import { mention, type User } from './index'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
+/** The mention commands, reached on an editor typed with any plugin list (the plugin name is `mention`). */
+type MentionEditor = Editor<readonly [typeof mention]>
 
 /** Same own keys with `Object.is`-equal values: a re-fetched, unchanged user. */
 function sameUser(a: User | undefined, b: User | undefined): boolean {
@@ -145,17 +147,22 @@ export interface SuggestionApi {
 }
 
 /**
- * The suggestion popup's behaviour for an editor that has the mention plugin: `useSuggestion` of
- * `@penline/react` for the `mention` plugin (the full `SuggestionApi` of `@penline/react`, typed here
- * as the mention API). Re-renders on mention plugin state changes, and while open on any scroll or
- * window resize, so `coords` follow the trigger. While open, the editor root gets `aria-expanded`,
- * `aria-haspopup`, `aria-autocomplete`, `aria-controls` (the list) and `aria-activedescendant` (the
- * highlighted option). Item `mousedown` selects and prevents its default, so the editor keeps the
- * focus (a blur would close the popup).
+ * The suggestion popup's behaviour for an editor that has the mention plugin: `useSuggestionPopup`
+ * of `@penline/react` for the `mention` plugin (the full `SuggestionPopupApi`, typed here as the
+ * mention API). Re-renders on mention plugin state changes, and while open on any scroll or window
+ * resize, so `coords` follow the trigger. While open, the editor root gets `aria-haspopup`,
+ * `aria-autocomplete`, `aria-controls` (the list) and `aria-activedescendant` (the highlighted
+ * option). Item `mousedown` runs `insertMention` and prevents its default, so the editor keeps the
+ * focus (a blur would close the popup); `close` runs `closeSuggestion`.
  * @experimental Level 4 customization API; may change after M3 without a deprecation cycle.
  */
 export function useSuggestion(editor: AnyEditor): SuggestionApi {
-  return useSuggestionOf(editor, mention)
+  const commands = (editor as unknown as MentionEditor).commands
+  return useSuggestionOf(editor, mention, {
+    onSelect: (entry) => {
+      if (entry.type === 'item') commands.insertMention(entry.item)
+    },
+  })
 }
 
 /**
@@ -180,7 +187,7 @@ export interface SuggestionItemProps extends SuggestionPartProps {
 }
 
 /**
- * The parts of the suggestion popup (`SuggestionParts` of `@penline/react`). `Popup` renders (while
+ * The parts of the suggestion popup (`SuggestionPopupParts` of `@penline/react`). `Popup` renders (while
  * open and positioned) a `<div data-penline-mention-suggestion data-open data-placement>` with
  * `position: fixed` below the trigger (above it when it would overflow the viewport bottom; its
  * `mousedown` default is prevented, so pressing anywhere on it keeps the focus in the editor),
