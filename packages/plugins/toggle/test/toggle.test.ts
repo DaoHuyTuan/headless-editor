@@ -56,6 +56,28 @@ function expectUndo(ed: Ed, act: () => unknown) {
   expect(ed.state.selection).toEqual(before.selection)
 }
 
+describe('setCodeBlock (@penline/code-block) in a toggle', () => {
+  it('is refused in the summary (a code block cannot stand there): can() false, no change', () => {
+    const ed = setup(doc(tg('title', [p('body')])), caret([0, 0, 0], 2))
+    const before = shape(ed)
+    expect(ed.can().setCodeBlock()).toBe(false)
+    expect(ed.commands.setCodeBlock()).toBe(false)
+    expect(shape(ed)).toEqual(before)
+  })
+
+  it('converts a paragraph of the body', () => {
+    const ed = setup(doc(tg('title', [p('body')])), caret([0, 1, 0, 0], 1))
+    expect(ed.can().setCodeBlock()).toBe(true)
+    expect(ed.commands.setCodeBlock()).toBe(true)
+    expect(shape(ed)).toEqual(['toggle(toggleSummary("title"), toggleBody(codeBlock("body")))'])
+  })
+
+  it('is refused likewise in the paragraph a container requires first (`paragraph block*`)', () => {
+    const ed = setup(doc(el('list', el('item', p('a')))), caret([0, 0, 0, 0], 1))
+    expect(ed.can().setCodeBlock()).toBe(false)
+  })
+})
+
 describe('schema', () => {
   it('declares the three node types', () => {
     expect(togglePlugins.map((pl) => pl.name)).toEqual(['toggle', 'toggleSummary', 'toggleBody'])
