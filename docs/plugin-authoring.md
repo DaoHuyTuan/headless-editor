@@ -141,7 +141,41 @@ Image specifics for hooks-only views:
 - `useImageResize` measures the **first `<img>` inside the node-view container** (`[data-penline-node-view]`) at `pointerdown`. Keep the picture as the first `<img>` of the view.
 - `dataAttrs({ selected, uploading })` (from `@penline/react`) gives `data-selected` / `data-uploading` present-when-true.
 
-Other hooks: `useMention(props)`, `useSuggestion(editor)` (mention); `useCodeBlock(props)` (code block); all three are `@experimental`. Your own view keeps the same attribute contract (`data-penline-<plugin>` plus the state attributes) so users' level 1 CSS keeps working.
+Other hooks: `useMention(props)`, `useSuggestion(editor)` (mention); `useTagSuggestion(editor)` (tag); `useSlashMenu(editor)` (slash menu); `useCodeBlock(props)` (code block); all are `@experimental`. Your own view keeps the same attribute contract (`data-penline-<plugin>` plus the state attributes) so users' level 1 CSS keeps working.
+
+#### Suggestion popups: `useSuggestionPopup` and `SuggestionPopupParts`
+
+The three popups above are thin wrappers around `useSuggestionPopup(editor, plugin, { ariaLabel?, groupOf?, onSelect? })` and `SuggestionPopupParts` from `@penline/react`. They work for any plugin built with `defineSuggestion` (see docs/plugin-api.md). The names differ from mention's own `useSuggestion` and `SuggestionApi`, so both packages can be imported together.
+
+- **What the hook returns.** `{ open, query, pending, items, extras, entries, groups, index, coords, select, close, listProps, groupProps, groupLabelId, itemProps }`.
+- **When it re-renders.** On the plugin's state, and on scroll and resize while open.
+- **Editor root attributes.** While open it sets `aria-haspopup="listbox"`, `aria-autocomplete="list"` and `aria-controls`. While an entry is highlighted it also sets `aria-activedescendant`. It sets no `aria-expanded`, which ARIA 1.2 does not allow on a textbox. Closing puts back the values the root had before.
+- **Scrolling.** It scrolls the highlighted option into view.
+- **Selecting and closing.** Item `mousedown` calls `select(i)` and keeps the focus in the editor. By default `select(i)` runs the plugin's accept command; `onSelect` replaces it (mention passes `insertMention`). `close` runs the plugin's close command. These are the plugin's own commands, so a plugin extended with an override of one changes what keys and clicks do.
+- **`SuggestionPopupParts.Popup`.** It takes `value` (the API) and `attr`, its stable attribute (e.g. `data-penline-mention-suggestion`). It portals a `position: fixed` element below the trigger. When that would overflow the viewport bottom, it goes above the trigger instead (`data-placement="top"`).
+- **The other parts.**
+  - `List` and `Item` take `as`: `div` by default, or `ul` / `li`.
+  - `Group` renders a labelled `role="group"`.
+  - `Empty` renders a `data-part="empty"` message.
+  - `Status` is a visually hidden live region. Keep it mounted outside `Popup`, and render "No results" in it when nothing matches.
+- **Replacement parts.** They read the API with `useSuggestionPopupContext()`.
+
+```tsx
+function MyMentionPopup({ editor }: { editor: Editor }) {
+  const api = useSuggestionPopup(editor, mention)
+  return (
+    <SuggestionPopupParts.Popup value={api} attr="data-my-popup">
+      <SuggestionPopupParts.List as="ul">
+        {api.items.map((user, i) => (
+          <SuggestionPopupParts.Item key={user.id} as="li" index={i}>
+            {user.label}
+          </SuggestionPopupParts.Item>
+        ))}
+      </SuggestionPopupParts.List>
+    </SuggestionPopupParts.Popup>
+  )
+}
+```
 
 ### Level 5: `extend(parent => ...)`
 
@@ -546,7 +580,7 @@ State attributes are present (as `""`) when true and absent otherwise. These nam
 | `bold`, `fontSize`, `paragraph` | none (no React view) | none |
 | `image` | view root `<figure>` | `data-penline-image`, `data-selected` (node-selected), `data-uploading` (upload pending) |
 | `mention` | view root `<span>` | `data-penline-mention`, `data-selected` |
-| `mention` | suggestion popup root `<div>` | `data-penline-mention-suggestion`, `data-open` |
+| `mention` | suggestion popup root `<div>` | `data-penline-mention-suggestion`, `data-open`, `data-placement` (`bottom`, or `top` when flipped above the trigger; also on the tag and slash menu popups) |
 | `mention` | suggestion item `<li>` | `data-selected` (highlighted) |
 | `codeBlock` | view root `<div>` | `data-penline-code-block`, `data-selected` |
 

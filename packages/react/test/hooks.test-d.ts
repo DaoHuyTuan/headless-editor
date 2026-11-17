@@ -1,8 +1,8 @@
 import { describe, expectTypeOf, it } from 'vitest'
-import { definePlugin, Editor, type AnyPlugin } from '@penline/core'
+import { definePlugin, defineSuggestion, Editor, type AnyPlugin } from '@penline/core'
 import { paragraph } from '@penline/paragraph'
 import { bold } from '@penline/bold'
-import { useEditorState, usePluginState } from '../src/index'
+import { useEditorState, usePluginState, useSuggestionPopup, type SuggestionPopupApi } from '../src/index'
 
 const counter = definePlugin({
   name: 'counter',
@@ -64,5 +64,22 @@ describe('usePluginState types', () => {
   it('accepts any plugin for an editor whose plugin list is not known', () => {
     expectTypeOf(usePluginState(anyEditor, other)).toEqualTypeOf<string>()
     expectTypeOf(usePluginState(defaultEditor, other)).toEqualTypeOf<string>()
+  })
+})
+
+describe('useSuggestionPopup types', () => {
+  it('infers the item and extra types from the plugin state', () => {
+    const s = defineSuggestion<{ id: string }, string>({
+      commands: { accept: 'a', move: 'm', close: 'c' },
+      char: () => '@',
+      items: () => [],
+      select: () => false,
+      decorationClass: 'x',
+    })
+    const pop = definePlugin({ name: 'pop', ...s.spec })
+    const api = useSuggestionPopup(anyEditor, pop)
+    expectTypeOf(api.items).toEqualTypeOf<readonly { id: string }[]>()
+    expectTypeOf(api.extras).toEqualTypeOf<readonly string[]>()
+    expectTypeOf(api).toEqualTypeOf<SuggestionPopupApi<{ id: string }, string>>()
   })
 })

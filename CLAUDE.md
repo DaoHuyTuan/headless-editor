@@ -51,6 +51,7 @@ Longer docs:
 - `history.ts`: undo/redo, grouping, rebase, folding normalization ops, and named joins (`meta.historyJoin`, `historyStepId`).
 - `normalize.ts`: normalization rules. The content rule applies the schema at every depth (touched nodes only); rule 8 strips the marks and inline nodes a textblock does not allow; rule 11 splits inline blocks at `\n`.
 - `core-plugin.ts`: default intents (typing, paste, delete) and core commands.
+- `suggestion.ts`: `findTrigger`; `defineSuggestion` (the popup state machine behind mention, tag and slash-menu: state, keys, Enter policy, async results, per-editor arbitration), `replaceAtTriggers`, `getSuggestion`. The React side is `useSuggestionPopup` / `SuggestionPopupParts` in `packages/react/src/suggestion.tsx`.
 - `content/clipboard.ts`: clipboard parse and serialize (`parseSliceFromClipboard`; the JSON flavor carries open depths).
 - `content/url.ts`: `safeUrl` / `urlScheme` / `normalizeUrlScheme`, the one URL scheme policy (plugins never copy it).
 - `view/`: the DOM view: `renderer`, `dom-selection`, `input` (keydown, beforeinput, the WebKit delete fallback), `composition` (IME), `mutation`, `clipboard` events, `drop`, `node-select`, `decorations`.

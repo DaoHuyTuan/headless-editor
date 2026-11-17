@@ -484,6 +484,42 @@ There are two places to keep data that is not in the document:
 ### `storage(ctx) => T`
 Creates the plugin's storage once per editor, after all commands are bound. It is available as `ctx.storage` in every other hook and as `editor.storage[name]`. Inside the factory itself `ctx.storage` is still `undefined`. Clean up anything it holds, such as timers or URLs, in `destroy`.
 
+### Suggestion popups: `defineSuggestion(config)`
+A popup opened by a trigger (`@` mention, `#` tag, `/` menu) is plugin state plus a set of hooks. `defineSuggestion` from `@penline/core` provides all of them; mention, tag and the slash menu are built on it.
+
+```ts
+const s: Suggestion<User> = defineSuggestion<User, never, MyOptions>({
+  // The names the plugin gives the factories below; keys and views run these commands.
+  commands: { accept: 'acceptPopup', move: 'movePopup', close: 'closePopup' },
+  char: (options) => options.trigger,
+  items: (ctx, query, { signal }) => fetchUsers(query, signal), // an array, or a promise
+  isItem: isUser,
+  select: (ctx, tr, entry): boolean =>
+    entry.type === 'item' && s.insertNode(ctx, tr, () => ({ id: createId(), type: ctx.name, data: { userId: entry.item.id }, children: [] })),
+  decorationClass: 'my-query',
+})
+
+export const myMention = definePlugin({
+  name: 'myMention',
+  node: { kind: 'inline', atom: true },
+  options: { trigger: '@' } as MyOptions,
+  commands: (ctx) => {
+    const c = s.commands(ctx) // also registers the popup for this editor
+    return { closePopup: c.close, movePopup: c.move, acceptPopup: c.accept }
+  },
+  storage: (ctx) => ({ refresh: () => s.refresh(ctx) }),
+  ...s.spec, // state, keydown, onBeforeInput, onUpdate, onSelectionUpdate, onBlur, onMount, destroy, decorations
+})
+```
+
+- The state is a `SuggestionState<Item, Extra>` under the plugin name: `open`, `query`, `range`, `items`, `extras`, `index` (-1: nothing highlighted), `requestId`, `pending`, `dismissed`. Its trs carry the meta `SuggestionMeta` under the same key.
+- `items(ctx, query, { signal })`: an array is shown at once; a promise makes the popup `pending`, only the latest query's response is applied, `signal` aborts superseded requests, and a rejection closes the popup quietly. `isItem` filters the results; `extraEntries(ctx, query, items)` adds entries after them (never highlighted until the user moves to one).
+- `select(ctx, tr, entry, state)` applies an entry (`{ type: 'item', item }` or `{ type: 'extra', extra }`) on the command's tr. The same tr closes the popup. `insertNode(ctx, tr, build, closeMeta?)` is the usual select: it replaces the trigger with an inline node plus a space, at every caret holding the same trigger and query. `replaceAtTriggers(tr, { char, query }, build)` is the lower-level multi-range step.
+- Keys: Escape closes and dismisses the trigger. ArrowUp and ArrowDown move the highlight. `tab: true` lets Tab accept. `enter: 'always'` (the default) accepts with entries, swallows Enter while pending and leaves it to the editor when the query resolved with no entry. `enter: 'highlighted'` accepts only a highlighted entry of a resolved, non-empty query (tag).
+- `openOn: 'typing'` opens only on a typed trigger (`insertText` / `insertCompositionText`, not `insertFrom*`). `closeOnHistory` closes on undo and redo. `allowedAt(ctx, match, doc)` refuses positions; by default a plugin with an inline node opens only where its node is allowed, and any other plugin only outside text-only blocks.
+- Arbitration: only one suggestion popup is open per editor. A popup does not open while another one is open. When one closes because its trigger is gone, the others refresh in the same change. Keys go to the open one only. A trigger dismissed by one suggestion is dismissed for all (two plugins may share a trigger). Any committed tr that closes the popup or changes its query aborts the pending request's `signal`.
+- Wrap a spec member to add to it: `onUpdate: (ctx, e) => { mine(ctx, e); s.spec.onUpdate(ctx, e) }`. `getSuggestion(editor, name)` runs `accept` / `move` / `close` from a view; `useSuggestionPopup` in `@penline/react` does this for you. Both run the plugin's own commands named in `config.commands` (`ctx.commands[name]`), so an `extend` override of one applies to keys and views.
+
 ---
 
 ## Lifecycle

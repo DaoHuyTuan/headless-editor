@@ -42,9 +42,9 @@ const items: SlashItem[] = [
   item('bullet', 'Bulleted list', 'Lists'),
 ]
 
-function setup(menu: Omit<SlashMenuProps, 'editor'> = {}) {
+function setup(menu: Omit<SlashMenuProps, 'editor'> = {}, wrap: (p: typeof slashMenu) => typeof slashMenu = (p) => p) {
   ran.length = 0
-  const plugins = [paragraph, blockquote, slashMenu.configure({ items })] as const
+  const plugins = [paragraph, blockquote, wrap(slashMenu.configure({ items }))] as const
   let editor!: Editor<typeof plugins>
   function Harness() {
     const e = useEditor({ plugins, content: doc(el('paragraph', txt(''))), selection: sel([0, 0], 0) })
@@ -84,6 +84,34 @@ function setup(menu: Omit<SlashMenuProps, 'editor'> = {}) {
 }
 
 describe('SlashMenu', () => {
+  it('runs extend overrides: selectSlashItem on Enter and on a click, moveSlashSelection on ArrowDown', () => {
+    const calls: string[] = []
+    const t = setup({}, (p) =>
+      p.extend((parent) => ({
+        commands: (ctx) => ({
+          ...parent.commands!(ctx),
+          selectSlashItem: (i?: number) => () => {
+            calls.push(`select:${i ?? 'highlighted'}`)
+            return false
+          },
+          moveSlashSelection: (d: 1 | -1) => () => {
+            calls.push(`move:${d}`)
+            return false
+          },
+        }),
+      })) as unknown as typeof slashMenu,
+    )
+    t.type('/')
+    t.key('ArrowDown')
+    t.key('Enter')
+    act(() => {
+      t.popup()!.querySelectorAll('[role=option]')[2]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    expect(calls).toEqual(['move:1', 'select:highlighted', 'select:2'])
+    expect(ran).toEqual([])
+    expect(t.state().open).toBe(true)
+  })
+
   it('renders nothing while closed', () => {
     const t = setup()
     expect(t.popup()).toBeNull()

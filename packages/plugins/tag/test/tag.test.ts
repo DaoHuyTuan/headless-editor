@@ -691,6 +691,18 @@ describe('tag and mention together', () => {
     expect(Number(tagOpen) + Number(mentionOpen)).toBe(1)
   })
 
+  it('with the same trigger, one popup opens, and Esc on it does not open the other', () => {
+    const { editor, type, key } = setup(undefined, { trigger: '@' }, { withMention: true })
+    const open = () => [editor.getPluginState<MentionState>('mention').open, editor.getPluginState<TagState>('tag').open]
+    type('@')
+    expect(open()).toEqual([true, false])
+    key('Escape')
+    type('b')
+    expect(open()).toEqual([false, false])
+    type(' @')
+    expect(open()).toEqual([true, false])
+  })
+
   it('a key goes to the open popup only', async () => {
     const { editor, type, key, last } = setup(undefined, {}, { withMention: true })
     type('#bu')

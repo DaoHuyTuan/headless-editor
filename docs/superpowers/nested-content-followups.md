@@ -46,6 +46,7 @@ Next core branch, before more plugins copy these:
 - **Shared suggestion helper.** mention, tag and slash-menu each carry a copy of the popup state machine (about 65-70%
   of tag is mention's code). Add a headless `defineSuggestion` in core (state, keys, arbitration so only one popup is
   open, an Enter policy) and `useSuggestion` + `SuggestionParts` in `@penline/react`; migrate the three plugins.
+  Done on `feat/core-suggestion` (plan `plans/2026-11-17-suggestion.md`).
 - ~~**Non-inclusive marks.**~~ Done (`feat/core-marks-url`): `MarkSpec.inclusive`, the link mark uses it.
 - ~~**`safeUrl`.**~~ Done (`feat/core-marks-url`): `safeUrl` / `urlScheme` / `normalizeUrlScheme` in core.
 - **One undo step for several commands.** `editor.chain()` (one tr, aborted as a whole) and/or `editor.joinHistory(fn)`

@@ -111,8 +111,19 @@ export type { Platform } from './keymap'
 export { markInputRule } from './input-rules'
 export { normalizeUrlScheme, safeUrl, urlScheme } from './content/url'
 export type { SafeUrlOptions } from './content/url'
-export { findTrigger } from './suggestion'
-export type { FindTriggerOptions, TriggerMatch } from './suggestion'
+export { defineSuggestion, findTrigger, getSuggestion, replaceAtTriggers } from './suggestion'
+export type {
+  AnySuggestionContext,
+  FindTriggerOptions,
+  Suggestion,
+  SuggestionConfig,
+  SuggestionContext,
+  SuggestionEntry,
+  SuggestionHandle,
+  SuggestionMeta,
+  SuggestionState,
+  TriggerMatch,
+} from './suggestion'
 export { clearHistory, historyStepId, rewriteHistoryData } from './history'
 export type { Decoration, DecorationAttrs, InlineDecoration, WidgetDecoration } from './view/decorations'
 export { DECO_ATTR, WIDGET_ATTR } from './view/decorations'
