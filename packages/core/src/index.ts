@@ -104,8 +104,19 @@ export type {
 } from './editor'
 export type { Platform } from './keymap'
 export { markInputRule } from './input-rules'
-export { findTrigger } from './suggestion'
-export type { FindTriggerOptions, TriggerMatch } from './suggestion'
+export { defineSuggestion, findTrigger, getSuggestion, replaceAtTriggers } from './suggestion'
+export type {
+  AnySuggestionContext,
+  FindTriggerOptions,
+  Suggestion,
+  SuggestionConfig,
+  SuggestionContext,
+  SuggestionEntry,
+  SuggestionHandle,
+  SuggestionMeta,
+  SuggestionState,
+  TriggerMatch,
+} from './suggestion'
 export { clearHistory, rewriteHistoryData } from './history'
 export type { Decoration, DecorationAttrs, InlineDecoration, WidgetDecoration } from './view/decorations'
 export { DECO_ATTR, WIDGET_ATTR } from './view/decorations'

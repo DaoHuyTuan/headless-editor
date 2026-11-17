@@ -11,6 +11,7 @@ const PUBLIC = [
   'nextPath', 'nodeEntries', 'nodeSelection', 'nodeText', 'parentPath', 'parseHTML', 'pointEquals', 'previousPath',
   'rangeEquals', 'rewriteHistoryData', 'selectionEquals', 'setIdGenerator', 'single', 'textEntries', 'toRange',
   'transformPoint', 'transformSelection',
+  'defineSuggestion', 'getSuggestion', 'replaceAtTriggers',
 ]
 
 const INTERNAL = [
