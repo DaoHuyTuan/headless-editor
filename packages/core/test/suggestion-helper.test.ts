@@ -368,6 +368,37 @@ describe('defineSuggestion: sync items', () => {
     expect(runs).toEqual(['beta', 'beta'])
   })
 
+  it("select gets the accept command's props: props.commands run on the same tr (one dispatch)", () => {
+    const s = defineSuggestion<string>({
+      commands: { accept: 'runCmd', move: 'moveCmd', close: 'closeCmd' },
+      char: () => '/',
+      decorationClass: 'cmd-query',
+      items: () => ['x'],
+      select: (_ctx, tr, _entry, st, props) => {
+        tr.setSelection(createSelection([{ anchor: st.range!.start, focus: st.range!.end }]))
+        tr.deleteRange()
+        return props.tr === tr && props.commands.insertText!('done')
+      },
+    })
+    const plugin = definePlugin({
+      name: 'cmd',
+      priority: 160,
+      commands: (ctx) => {
+        const c = s.commands(ctx)
+        return { closeCmd: c.close, moveCmd: c.move, runCmd: c.accept }
+      },
+      ...s.spec,
+    })
+    const t = mount([plugin])
+    t.type('/')
+    let trs = 0
+    t.editor.on('transaction', () => trs++)
+    t.key('Enter')
+    expect(t.editor.getJSON().children[0]).toMatchObject({ children: [{ text: 'done' }] })
+    expect(trs).toBe(1)
+    expect(stateOf(t.editor, 'cmd').open).toBe(false)
+  })
+
   it('getSuggestion runs the commands of a registered suggestion', () => {
     const { plugin, runs } = makeSync()
     const t = mount([plugin])

@@ -6,7 +6,7 @@ import { mainRange, single } from './model/selection'
 import type { DeepReadonly, Doc, ElementNode, Node, Path, Point, Range } from './model/types'
 import { transformPoint } from './ops/transform'
 import type { Registry } from './plugin/registry'
-import type { Command, InputIntent } from './plugin/types'
+import type { Command, CommandProps, InputIntent } from './plugin/types'
 import { blockAt } from './schema/predicates'
 import { blockPathOf } from './schema/validate'
 import type { EditorState } from './state'
@@ -264,13 +264,17 @@ export interface SuggestionConfig<Item, Extra, O> {
   /**
    * Applies `entry` on `tr` (a command's tr: edit it only) and returns whether it did. The popup is
    * closed by the same tr (a `close` meta is added unless `select` set the meta itself). `state` is
-   * the popup's state, with `range` the trigger at the main caret.
+   * the popup's state, with `range` the trigger at the main caret. `props` are the accept command's
+   * (`props.tr` is `tr`): run other commands on the same tr with `props.commands`, or a `Command`
+   * with `command(props)`, so replacing the trigger and the action are one tr. Returning `false`
+   * drops the tr, whatever `select` did to it.
    */
   select: (
     ctx: SuggestionContext<O, Item, Extra>,
     tr: Transaction,
     entry: SuggestionEntry<Item, Extra>,
     state: SuggestionState<Item, Extra>,
+    props: CommandProps,
   ) => boolean
   /** Called with the applied async results, before the tr showing them is dispatched. */
   onResults?: (ctx: SuggestionContext<O, Item, Extra>, items: readonly Item[]) => void
@@ -726,7 +730,8 @@ export function defineSuggestion<Item, Extra = never, O = any>(
     }
   }
 
-  function accept(ctx: AnySuggestionContext, tr: Transaction, index: number | undefined): boolean {
+  function accept(ctx: AnySuggestionContext, props: CommandProps, index: number | undefined): boolean {
+    const { tr } = props
     const st = getState(ctx)
     if (!st.open) return false
     const i = index ?? (st.index >= 0 ? st.index : 0)
@@ -735,7 +740,7 @@ export function defineSuggestion<Item, Extra = never, O = any>(
     if (i < st.items.length) entry = { type: 'item', item: st.items[i]! }
     else if (i - st.items.length < st.extras.length) entry = { type: 'extra', extra: st.extras[i - st.items.length]! }
     else return false
-    if (!config.select(asCtx(ctx), tr, entry, st)) return false
+    if (!config.select(asCtx(ctx), tr, entry, st, props)) return false
     if (tr.meta[ctx.name] === undefined) tr.setMeta(ctx.name, { type: 'close' } satisfies SuggestionMeta<Item, Extra>)
     return true
   }
@@ -754,8 +759,8 @@ export function defineSuggestion<Item, Extra = never, O = any>(
           getState(ctx).open && metaCommand(tr, ctx.name, { type: 'close', dismiss: true }),
       accept:
         (index?: number): Command =>
-        ({ tr }) =>
-          accept(ctx, tr, index),
+        (props) =>
+          accept(ctx, props, index),
     }
   }
 
