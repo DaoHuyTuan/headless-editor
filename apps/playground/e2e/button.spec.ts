@@ -65,11 +65,11 @@ test.describe('button', () => {
     await page.getByTestId('button').click()
     await control(page).click()
     await page.locator('[data-testid=editor] [data-penline-button-editor] select').selectOption('secondary')
-    expect((await buttons(page))[0]!.data.variant).toBe('secondary')
+    await expect.poll(async () => (await buttons(page))[0]!.data.variant).toBe('secondary')
     const href = page.locator('[data-testid=editor] input[aria-label="Button link"]')
     await href.fill('')
     await href.press('Enter')
-    expect((await buttons(page))[0]!.data).toEqual({ label: 'Button', variant: 'secondary' })
+    await expect.poll(async () => (await buttons(page))[0]!.data).toEqual({ label: 'Button', variant: 'secondary' })
     await expect(control(page)).toHaveJSProperty('tagName', 'BUTTON')
   })
 
@@ -77,15 +77,14 @@ test.describe('button', () => {
     await page.getByTestId('button').click()
     await control(page).click()
     await page.keyboard.press('Backspace')
-    expect(await buttons(page)).toHaveLength(0)
+    await expect.poll(() => buttons(page)).toHaveLength(0)
   })
 
   test('pasted <a role=button> html becomes a button; an unsafe href is dropped', async ({ page }) => {
     await pasteHtml(page, '<p>x</p><a role="button" href="https://x.test/go" data-variant="secondary">Go</a>')
-    expect((await buttons(page))[0]!.data).toEqual({ label: 'Go', href: 'https://x.test/go', variant: 'secondary' })
+    await expect.poll(async () => (await buttons(page))[0]?.data).toEqual({ label: 'Go', href: 'https://x.test/go', variant: 'secondary' })
     await pasteHtml(page, '<a role="button" href="javascript:alert(1)">Evil</a>')
-    const all = await buttons(page)
-    expect(all.at(-1)!.data).toEqual({ label: 'Evil' })
+    await expect.poll(async () => (await buttons(page)).at(-1)?.data).toEqual({ label: 'Evil' })
     expect(JSON.stringify(await getDoc(page))).not.toContain('javascript')
   })
 

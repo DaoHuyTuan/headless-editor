@@ -380,6 +380,7 @@ A URL from the document or a paste goes into an `href` or `src` only through a s
 - the scheme is read the way browsers read it (`normalizeUrlScheme`: leading and trailing C0 controls and spaces stripped, tabs and newlines removed anywhere; case-insensitive), so `' JavaScript:'` and `'java\tscript:'` are `javascript:`;
 - allowed: a scheme in `schemes`, or one `accept(normalizedUrl, scheme)` returns true for (the image plugin accepts base64 `data:image/…` this way), and URLs without a scheme (`/a`, `a.html`, `#x`, `?q`, `//host`) unless `relative: false`;
 - null: an empty URL, any other scheme, and a URL whose first segment holds a `:` without a valid scheme before it (`java\0script:`).
+- a relative path whose first segment contains `:` must be written with `./` (`./10:30`, not `10:30`): `safeUrl` refuses the bare form (RFC 3986 §4.2), and a valid-looking prefix such as `a:b` is read as a scheme.
 
 `urlScheme(url)` gives the lowercased scheme, or `null`. Use the policy in the `data` schema (a `refine`), so loads, pastes and commands can never store an unsafe URL, and again when rendering. The link and button plugins allow `http`, `https`, `mailto` and `tel` (`safeHref`); the image plugin `http`, `https`, `blob` and base64 images (`safeSrc`).
 

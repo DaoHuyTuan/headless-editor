@@ -12,7 +12,7 @@ Entry points: `@penline/link`, `@penline/link/react`.
 
 - `link` mark (`data: { href, title?, target? }`), rendered as `<a href rel="noopener noreferrer nofollow">`. Only `http:`, `https:`, `mailto:`, `tel:` and relative URLs are accepted (`safeHref`).
 - Commands: `setLink({ href })`, `unsetLink()`, `toggleLink({ href })`, `insertLink({ href }, text?)`; `linkAt(state)` reads the link around the main range.
-- Typing at either end of a link does not extend it.
+- The mark is non-inclusive: typing, pasting or composing at either end of a link does not extend it. `isActive('link')` is false at a link's ends (non-inclusive); use `linkAt` for UI state.
 - Autolink: a URL (`http(s)://`, `www.` (linked as `https://`), `mailto:`) at the start of a block or after whitespace, `(`, a quote, `*`, `_` or `~` becomes a link when followed by a space (its own undo step: the first undo removes only the link) or by Enter / Shift-Enter (part of the split's undo step). Trailing punctuation and unbalanced closing brackets stay out of the link. Bare emails (`me@example.com`) are not autolinked.
 - Pasting a URL over a selection links it; pasting a bare URL inserts it linked.
 - `Mod-k` calls the listeners of `editor.storage.link.onEditRequest(listener)`: the React `LinkPopover`, or your own UI. Keyboard flow with the popover: `Mod-k` opens the URL input (filled with the link's href in a link), Enter applies (an empty value removes the link), Escape closes and returns to the editor; Escape in the editor hides the preview.

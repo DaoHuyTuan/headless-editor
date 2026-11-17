@@ -1,4 +1,5 @@
 import { useRef, type ChangeEvent, type MouseEvent } from 'react'
+import { linkAt } from '@penline/link'
 import { useEditorState } from '@penline/react'
 import type { PlaygroundEditor } from './editor'
 
@@ -22,7 +23,8 @@ const canItalic = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleI
 const isStrike = (_: unknown, editor: PlaygroundEditor) => editor.isActive('strike')
 const canStrike = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleStrike()
 const inCodeBlock = (_: unknown, editor: PlaygroundEditor) => editor.isActive('codeBlock')
-const isLink = (_: unknown, editor: PlaygroundEditor) => editor.isActive('link')
+// `linkAt`, not `isActive('link')`: the link is non-inclusive, so isActive is false at its ends.
+const isLink = (_: unknown, editor: PlaygroundEditor) => linkAt(editor.state) !== null
 /** The size of the fontSize mark covering the selection, or `''` when there is none (or it is mixed). */
 const activeFontSize = (_: unknown, editor: PlaygroundEditor) =>
   FONT_SIZES.find((size) => editor.isActive('fontSize', { size })) ?? ''
