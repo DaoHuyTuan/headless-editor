@@ -29,7 +29,7 @@ const INITIAL = [
   'bulletList(listItem(Item one, bulletList(listItem(Nested item))), listItem(Item two))',
   'blockquote(Quoted paragraph)',
   'toggle(Toggle summary, toggleBody(Inside the toggle))',
-  'table(tableRow(tableCell(Cell A1, Cell A2), tableCell(Cell B1)))',
+  'table(tableRow(tableCell(Cell A1, Cell A2), tableCell(Cell B1, Cell B2)))',
   'Last paragraph',
 ]
 
@@ -43,10 +43,11 @@ async function box(page: Page, id: string) {
   return b
 }
 
-/** Hovers block `id` and returns the centre of its handle. */
-async function hoverHandle(page: Page, id: string) {
+/** Hovers block `id` (or the gutter left of it) and returns the centre of its handle. */
+async function hoverHandle(page: Page, id: string, gutter = false) {
   const b = await box(page, id)
-  await page.mouse.move(b.x + Math.min(20, b.width / 2), b.y + 4)
+  if (gutter) await page.mouse.move(b.x - 6, b.y + Math.min(10, b.height / 2))
+  else await page.mouse.move(b.x + Math.min(20, b.width / 2), b.y + 4)
   await expect(handle(page)).toBeVisible()
   const h = (await handle(page).boundingBox())!
   return { x: h.x + h.width / 2, y: h.y + h.height / 2 }
@@ -56,8 +57,8 @@ async function hoverHandle(page: Page, id: string) {
  * Presses the handle of `from` and moves the pointer so the grabbed block's left edge goes to `left`
  * (the depth to drop at) and the pointer to `y`. Leaves the button down.
  */
-async function dragTo(page: Page, from: string, y: number, left?: number) {
-  const start = await hoverHandle(page, from)
+async function dragTo(page: Page, from: string, y: number, left?: number, gutter = false) {
+  const start = await hoverHandle(page, from, gutter)
   const fromBox = await box(page, from)
   const x = left === undefined ? start.x : start.x + (left - fromBox.x)
   await page.mouse.move(start.x, start.y)
@@ -73,7 +74,7 @@ test('hovering a block shows its handle at its first line, left of it', async ({
   const b = await box(page, 'bh-second')
   expect(h.x + h.width).toBeLessThanOrEqual(b.x + 1)
   expect(Math.abs(h.y - b.y)).toBeLessThan(8)
-  await expect(handle(page)).toHaveAttribute('aria-label', 'Drag to move, click for actions')
+  await expect(handle(page)).toHaveAttribute('aria-label', 'Drag or open actions for paragraph')
   // A list item's text shows the item's handle; a nested block its own.
   await hoverHandle(page, 'bh-inner-p')
   const item = await box(page, 'bh-inner')
@@ -136,7 +137,7 @@ test('drag a block inside a table, from one cell to another', async ({ page }) =
   await dragTo(page, 'bh-a2', b1.y + b1.height - 3, b1.x)
   await expect(indicator(page)).toBeVisible()
   await page.mouse.up()
-  expect((await shape(page))[5]).toBe('table(tableRow(tableCell(Cell A1), tableCell(Cell B1, Cell A2)))')
+  expect((await shape(page))[5]).toBe('table(tableRow(tableCell(Cell A1), tableCell(Cell B1, Cell A2, Cell B2)))')
 })
 
 test('no indicator where a drop is invalid: a list item over the doc level stays put', async ({ page }) => {
@@ -181,5 +182,62 @@ test('clicking the handle selects the block and keeps the editor focused', async
     return s.ranges[s.main]
   })
   expect(sel).toEqual({ anchor: { path: [3, 0, 0], offset: 0 }, focus: { path: [3, 0, 0], offset: 'Quoted paragraph'.length } })
+  expect(await page.evaluate(() => window.editor.view!.root.contains(document.activeElement))).toBe(true)
+})
+
+test('drag a block of the second column (its handle sits over the first column)', async ({ page }) => {
+  const a2 = await box(page, 'bh-a2')
+  await dragTo(page, 'bh-b2', a2.y + a2.height - 3, a2.x)
+  await expect(indicator(page)).toBeVisible()
+  await page.mouse.up()
+  expect((await shape(page))[5]).toBe('table(tableRow(tableCell(Cell A1, Cell A2, Cell B2), tableCell(Cell B1)))')
+})
+
+test('the gutter beside a table grabs the whole table', async ({ page }) => {
+  const first = await box(page, 'bh-first')
+  await dragTo(page, 'bh-table', first.y + 2, first.x, true)
+  await page.mouse.up()
+  const out = await shape(page)
+  expect(out[0]).toBe(INITIAL[5])
+  expect(out.slice(1)).toEqual([...INITIAL.slice(0, 5), INITIAL[6]])
+  await page.keyboard.press('ControlOrMeta+z')
+  expect(await shape(page)).toEqual(INITIAL)
+})
+
+test('the gutter beside a list grabs the whole list', async ({ page }) => {
+  const quote = await box(page, 'bh-quote')
+  await dragTo(page, 'bh-list', quote.y + quote.height + 4, quote.x, true)
+  await page.mouse.up()
+  expect((await shape(page)).slice(2, 4)).toEqual([INITIAL[3], INITIAL[2]])
+})
+
+test('drag-selecting text across blocks keeps the native selection', async ({ page }) => {
+  const first = await box(page, 'bh-first')
+  const second = await box(page, 'bh-second')
+  await page.mouse.move(first.x + 3, first.y + first.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(first.x + 60, first.y + first.height / 2, { steps: 4 })
+  await page.mouse.move(second.x + 60, second.y + second.height / 2, { steps: 6 })
+  await page.mouse.up()
+  const native = await page.evaluate(() => document.getSelection()!.toString())
+  expect(native).toContain('paragraph')
+  expect(native).toContain('Sec')
+  const sel = await page.evaluate(() => {
+    const s = window.editor.state.selection!
+    return s.ranges[s.main]!
+  })
+  expect(sel.anchor.path).toEqual([0, 0])
+  expect(sel.focus.path).toEqual([1, 0])
+})
+
+test('Alt-F10 focuses the caret block’s handle; ArrowDown moves the block, announced; Escape returns', async ({ page }) => {
+  await setCaret(page, [0, 0], 2)
+  await page.keyboard.press('Alt+F10')
+  await expect(handle(page)).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  expect((await shape(page)).slice(0, 2)).toEqual(['Second paragraph', 'First paragraph'])
+  await expect(page.locator('[data-penline-block-handle-status]')).toHaveText('Paragraph moved down')
+  await expect(handle(page)).toBeFocused()
+  await page.keyboard.press('Escape')
   expect(await page.evaluate(() => window.editor.view!.root.contains(document.activeElement))).toBe(true)
 })

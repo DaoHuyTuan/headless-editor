@@ -238,7 +238,10 @@ export function useBlockHandle(
           editor.view?.focus()
         } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
           e.preventDefault()
+          const el = e.currentTarget
           if (block) storage?.moveHandleBlock(block, e.key === 'ArrowUp' ? 'up' : 'down')
+          // Writing the moved selection into the DOM can give the editor the focus (Chromium): keep it here.
+          if (el.isConnected && el.ownerDocument.activeElement !== el) el.focus()
         }
       },
     },

@@ -195,7 +195,7 @@ const blockHandleDoc: Doc = {
           id: 'bh-row',
           type: 'tableRow',
           data: {},
-          children: [bhCell('bh-cell-a', bhPara('bh-a1', 'Cell A1'), bhPara('bh-a2', 'Cell A2')), bhCell('bh-cell-b', bhPara('bh-b1', 'Cell B1'))],
+          children: [bhCell('bh-cell-a', bhPara('bh-a1', 'Cell A1'), bhPara('bh-a2', 'Cell A2')), bhCell('bh-cell-b', bhPara('bh-b1', 'Cell B1'), bhPara('bh-b2', 'Cell B2'))],
         },
       ],
     },

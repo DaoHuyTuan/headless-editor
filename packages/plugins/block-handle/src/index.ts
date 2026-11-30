@@ -766,8 +766,9 @@ export function targetAt(
   let to = best
   while (to < lines.length - 1 && Math.abs(lines[to + 1]!.top - top) <= SAME_LINE) to++
   const effX = x + (opts.grabOffsetX ?? 0) - origin.left
-  let pick = from
-  for (let i = from + 1; i <= to; i++) {
+  // The nearest line wins ties: another depth only when its left edge is strictly closer.
+  let pick = best
+  for (let i = from; i <= to; i++) {
     if (Math.abs(lines[i]!.left - effX) < Math.abs(lines[pick]!.left - effX)) pick = i
   }
   const l = lines[pick]!

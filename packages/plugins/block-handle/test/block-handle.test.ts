@@ -822,3 +822,20 @@ describe('review fixes (mounted)', () => {
     storageOf(m.e).cancelDrag()
   })
 })
+
+describe('targetAt ties', () => {
+  it('the nearest line wins when another depth has the same left edge', () => {
+    const m = mounted(doc(quote(p('q')), p('X'), p('P')))
+    m.boxes(
+      [
+        [[0], { left: 0, top: 0, width: 200, height: 20 }],
+        [[0, 0], { left: 0, top: 0, width: 200, height: 20 }],
+        [[1], { left: 0, top: 30, width: 200, height: 20 }],
+        [[2], { left: 0, top: 60, width: 200, height: 20 }],
+      ],
+      { left: 0, top: 0, width: 200, height: 80 },
+    )
+    expect(targetAt(m.e.view!, 10, 25, [[2]])?.target).toEqual(t([], 1))
+    expect(targetAt(m.e.view!, 10, 19, [[2]])?.target).toEqual(t([0], 1))
+  })
+})
