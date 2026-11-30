@@ -95,7 +95,7 @@ onMount: (ctx) => ctx.editor.storage.blockHandle.onActivate(({ editor, block, an
 An activation listener that throws is reported (`console.error`); the others still run.
 
 `storage.blockHandle` also has `getState()` / `subscribe(listener)` (the state below), `activate(block, { anchor?,
-source? })`, `setHover(block | null)`, `focusHandle()` / `onFocusRequest(listener)`, `moveHandleBlock(block, dir)`,
+source? })`, `setHover(block | null)`, `focusHandle()` / `onFocusRequest(listener)` (a listener returns true when it focused a handle; `focusHandle` is false otherwise), `moveHandleBlock(block, dir)`,
 `onKeyboardMove(listener)`, `beginPointer(block, pointerEvent, { anchor? })` (what the React handle calls on
 `pointerdown`; refused while composing, released only by the same pointer and the primary button), `cancelDrag()` and
 `onDragMove(listener)`.

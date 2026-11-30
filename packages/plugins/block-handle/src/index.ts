@@ -39,6 +39,7 @@ import {
   isContainer,
   isOpaque,
   matchChild,
+  repeatedTypes,
   transformPath,
   typeAt,
   type ContentMatch,
@@ -152,11 +153,14 @@ export interface BlockHandleStorage {
   setHover(block: BlockRef | null): void
   /**
    * Shows the handle of the caret's block and asks the views (`onFocusRequest`) to focus it. False
-   * when there is no caret block or no view listening. Bound to the `focusKey` option.
+   * when there is no caret block or no listener focused a handle. Bound to the `focusKey` option.
    */
   focusHandle(): boolean
-  /** Called when `focusHandle` asks for the focus; returns its remover. The React handle listens. */
-  onFocusRequest(listener: () => void): () => void
+  /**
+   * Called when `focusHandle` asks for the focus; returns its remover. A listener returns true when it
+   * gave the focus to a handle (the React handle listens). `focusHandle` is true only then.
+   */
+  onFocusRequest(listener: () => boolean | void): () => void
   /**
    * Moves `block` one step up or down (the `moveBlockUp` / `moveBlockDown` rule for that block, not
    * the selection), as the arrow keys on a focused handle do. False with no ops when it cannot move.
@@ -258,7 +262,6 @@ function slotKind(registry: Registry, parent: Path, index: number, node: ReadEl,
 /** The default handle rule for one element, given its slot. */
 function defaultRule(registry: Registry, node: ReadEl, kind: 'title' | 'fixed' | 'plain'): boolean {
   if (kind !== 'plain' || registry.isIsolating(node.type)) return false
-  const kids = node.children ?? []
   return !isRow(registry, node)
 }
 
@@ -361,31 +364,6 @@ export function handleBlockAt(editor: AnyEditor, doc: ReadDoc, path: Path): Bloc
 }
 
 // --- validity ---
-
-const repeatCache = new WeakMap<ContentMatch, ReadonlySet<string> | null>()
-
-/**
- * For content repeating one set of types in any order (the doc's `block+`, a quote's), that set;
- * null otherwise. Every reachable state has edges for exactly that set, every state after the first
- * node is a valid end.
- */
-function repeatedTypes(match: ContentMatch): ReadonlySet<string> | null {
-  if (repeatCache.has(match)) return repeatCache.get(match)!
-  const set = new Set(match.edges.map((e) => e.type))
-  let ok = set.size > 0
-  const seen = new Set<ContentMatch>([match])
-  const queue = match.edges.map((e) => e.next)
-  while (ok && queue.length > 0) {
-    const s = queue.pop()!
-    if (seen.has(s)) continue
-    seen.add(s)
-    if (!s.validEnd || s.edges.length !== set.size || !s.edges.every((e) => set.has(e.type))) ok = false
-    for (const e of s.edges) queue.push(e.next)
-  }
-  const out = ok ? set : null
-  repeatCache.set(match, out)
-  return out
-}
 
 /** Whether every node of `nodes` is of a type in `set` (unknown types fit anywhere, as in `fits`). */
 const allIn = (registry: Registry, set: ReadonlySet<string>, nodes: readonly ReadNode[]) =>
@@ -993,7 +971,7 @@ export const blockHandle = definePlugin({
     const editor = () => ctx.editor as AnyEditor
     const activateListeners = new Set<ActivateListener>()
     const moveListeners = new Set<(p: { x: number; y: number }) => void>()
-    const focusListeners = new Set<() => void>()
+    const focusListeners = new Set<() => boolean | void>()
     const keyboardListeners = new Set<(e: KeyboardMoveEvent) => void>()
     const subscribers = new Set<() => void>()
     let state: BlockHandleState = { hover: null, dragging: null, via: null, popup: false }
@@ -1065,8 +1043,9 @@ export const blockHandle = definePlugin({
         const block = caretBlock(ed, ed.state)
         if (!block || focusListeners.size === 0) return false
         set({ hover: block, via: 'caret' })
-        for (const listener of [...focusListeners]) listener()
-        return true
+        let focused = false
+        for (const listener of [...focusListeners]) if (listener() === true) focused = true
+        return focused
       },
       onFocusRequest: (listener) => subscribe(focusListeners, listener),
       moveHandleBlock: (block, dir) => {
@@ -1144,8 +1123,7 @@ export const blockHandle = definePlugin({
           const before = scroller.scrollTop
           if (isDoc) win?.scrollBy(0, delta)
           else scroller.scrollTop += delta
-          // A scroller between the root and the page moves the blocks against the root: measure again.
-          if (scroller !== view.root && !isDoc) measured = false
+          // The lines are relative to the root's content: scrolling the root or any of its ancestors keeps them valid.
           if (scroller.scrollTop !== before) update()
           if (win?.requestAnimationFrame) frame = win.requestAnimationFrame(scroll)
         }
@@ -1181,6 +1159,13 @@ export const blockHandle = definePlugin({
         const onResize = () => {
           measured = false
         }
+        // A scroll inside the root (a scrollable block) moves blocks against the root: measure again. The root's
+        // own scroll and its ancestors' (the page, a panel) keep the root-relative lines valid.
+        const onScroll = (e: Event) => {
+          const target = e.target as globalThis.Node | null
+          if (target && target !== view.root && target.nodeType === 1 && view.root.contains(target)) measured = false
+          if (started) update()
+        }
         const end = () => {
           doc.removeEventListener('pointermove', onMove, true)
           doc.removeEventListener('pointerup', onUp, true)
@@ -1188,6 +1173,7 @@ export const blockHandle = definePlugin({
           doc.removeEventListener('keydown', onKey, true)
           win?.removeEventListener('blur', onCancel)
           win?.removeEventListener('resize', onResize)
+          doc.removeEventListener('scroll', onScroll, true)
           if (frame) win?.cancelAnimationFrame?.(frame)
           frame = 0
           if (capture && event.pointerId !== undefined && typeof capture.releasePointerCapture === 'function') {
@@ -1235,6 +1221,7 @@ export const blockHandle = definePlugin({
         doc.addEventListener('keydown', onKey, true)
         win?.addEventListener('blur', onCancel)
         win?.addEventListener('resize', onResize)
+        doc.addEventListener('scroll', onScroll, true)
         session = { cancel }
       },
     }
@@ -1250,9 +1237,16 @@ export const blockHandle = definePlugin({
     return storage
   },
   keymap: (ctx): Record<string, () => boolean> => {
+    // Marks the keydown as this plugin's for the root listener that runs after the keymap in the same
+    // event, and clears the mark once that event is over (a keymap run without a keydown leaves none).
     const own = (fn: () => boolean) => () => {
       const internal = internalOf(ctx.storage)
-      if (internal) internal.ownKey = true
+      if (internal) {
+        internal.ownKey = true
+        setTimeout(() => {
+          internal.ownKey = false
+        }, 0)
+      }
       return fn()
     }
     const move = (dir: 'up' | 'down') => () => {

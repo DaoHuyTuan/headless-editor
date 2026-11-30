@@ -663,7 +663,11 @@ describe('review fixes', () => {
   it('focusHandle shows the caret block and asks the views to focus it (Alt-F10)', () => {
     const e = setup(doc(p('A'), p('B')), sel([1, 0], 0))
     expect(storageOf(e).focusHandle()).toBe(false)
-    const asked = vi.fn()
+    // A listener that could not focus a handle: not honoured, the key is left to the browser.
+    const unable = storageOf(e).onFocusRequest(() => false)
+    expect(storageOf(e).focusHandle()).toBe(false)
+    unable()
+    const asked = vi.fn(() => true)
     storageOf(e).onFocusRequest(asked)
     expect(e.runKeymap('Alt-F10')).toBe(true)
     expect(asked).toHaveBeenCalledTimes(1)
@@ -837,5 +841,52 @@ describe('targetAt ties', () => {
     )
     expect(targetAt(m.e.view!, 10, 25, [[2]])?.target).toEqual(t([], 1))
     expect(targetAt(m.e.view!, 10, 19, [[2]])?.target).toEqual(t([0], 1))
+  })
+})
+
+describe('review round 2', () => {
+  const pointerAt = (type: string, x: number, y: number) =>
+    document.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }))
+  const flat = (shift = 0) =>
+    [
+      [[0], { left: 0, top: 0 + shift, width: 200, height: 20 }],
+      [[1], { left: 0, top: 30 + shift, width: 200, height: 20 }],
+      [[2], { left: 0, top: 60 + shift, width: 200, height: 20 }],
+    ] as [Path, Box][]
+
+  it('a scroll inside the root measures the targets again; the root’s and its ancestors’ do not', () => {
+    const m = mounted(doc(p('A'), p('B'), p('C')))
+    m.boxes(flat(), { left: 0, top: 0, width: 200, height: 200 })
+    const reads = vi.fn()
+    for (const path of [[0], [1], [2]]) {
+      const dom = m.e.view!.renderer.elementAt(path)!
+      const read = dom.getBoundingClientRect
+      dom.getBoundingClientRect = () => {
+        reads()
+        return read()
+      }
+    }
+    storageOf(m.e).beginPointer({ id: idAt(m.e, [0]), path: [0] }, { clientX: -10, clientY: 10 })
+    pointerAt('pointermove', -10, 70)
+    expect(stateOf(m.e).dragging?.target).toEqual(t([], 3))
+    const before = reads.mock.calls.length
+    // The page (an ancestor) scrolls: nothing is measured again.
+    document.dispatchEvent(new Event('scroll'))
+    m.host.dispatchEvent(new Event('scroll'))
+    expect(reads.mock.calls.length).toBe(before)
+    // A scrollable block inside the root scrolls: the blocks moved against the root.
+    m.boxes(flat(40), { left: 0, top: 0, width: 200, height: 200 })
+    m.e.view!.renderer.elementAt([1])!.dispatchEvent(new Event('scroll'))
+    expect(stateOf(m.e).dragging?.target).toEqual(t([], 2))
+    storageOf(m.e).cancelDrag()
+  })
+
+  it('the own-key mark of a keymap run without a keydown does not outlive it', async () => {
+    const m = mounted(doc(p('A'), p('B')), sel([1, 0], 0))
+    expect(m.e.runKeymap('Mod-Shift-ArrowUp')).toBe(true)
+    await new Promise((r) => setTimeout(r, 0))
+    storageOf(m.e).setHover({ id: idAt(m.e, [0]), path: [0] })
+    m.e.view!.root.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }))
+    expect(stateOf(m.e)).toMatchObject({ hover: null, via: 'hidden' })
   })
 })

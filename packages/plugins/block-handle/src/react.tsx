@@ -15,7 +15,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { getNode, isElement, nodeText, type AnyPlugin, type DeepReadonly, type Editor, type ElementNode } from '@penline/core'
 import { editableTextEntries } from '@penline/core/internal'
 import { dataAttrs, resolveParts, useEditorState, type ViewCustomization } from '@penline/react'
@@ -149,27 +149,25 @@ export function useBlockHandle(
   const [announcement, setAnnouncement] = useState('')
   const [, rerender] = useReducer((n: number) => n + 1, 0)
   const handleEl = useRef<HTMLElement | null>(null)
-  const wantFocus = useRef(false)
   const message = useRef(moveMessage)
   message.current = moveMessage
   const { dragging, hover: block } = state
 
   useEffect(() => storage?.onDragMove((p) => setPointer(p)), [storage])
   useEffect(() => storage?.onKeyboardMove((e) => setAnnouncement(message.current(e))), [storage])
+  // The request is honoured now or never: the handle renders synchronously for the shown block, and a
+  // request it cannot honour (no layout, no layer) leaves nothing pending that a later hover could act on.
   useEffect(
     () =>
       storage?.onFocusRequest(() => {
-        wantFocus.current = true
-        rerender()
+        flushSync(rerender)
+        const el = handleEl.current
+        if (!el || !el.isConnected) return false
+        el.focus()
+        return el.ownerDocument.activeElement === el
       }),
     [storage],
   )
-  useLayoutEffect(() => {
-    if (wantFocus.current && handleEl.current) {
-      wantFocus.current = false
-      handleEl.current.focus()
-    }
-  })
   useEffect(() => {
     if (!dragging) setPointer(null)
   }, [dragging])
@@ -185,10 +183,6 @@ export function useBlockHandle(
   }, [shown])
   const ref = useCallback((el: HTMLElement | null) => {
     handleEl.current = el
-    if (el && wantFocus.current) {
-      wantFocus.current = false
-      el.focus()
-    }
   }, [])
 
   const coords = block ? coordsOf(editor, block) : null
@@ -260,6 +254,8 @@ function useLayer(editor: AnyEditor): HTMLElement | null {
     if (!root || !root.parentNode) return
     const el = root.ownerDocument.createElement('div')
     el.setAttribute(LAYER_ATTR, '')
+    // Never a box of its own: no effect on the parent's flex or grid gaps.
+    el.style.display = 'contents'
     root.after(el)
     setLayer(el)
     return () => {

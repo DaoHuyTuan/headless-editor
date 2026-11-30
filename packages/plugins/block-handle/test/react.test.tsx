@@ -245,3 +245,32 @@ describe('BlockHandle keyboard access', () => {
     expect(t.handle()!.getAttribute('aria-label')).toBe('paragraph/paragraph')
   })
 })
+
+describe('BlockHandle focus requests (round 2)', () => {
+  it('the layer is display: contents', () => {
+    const t = setup()
+    const layer = document.querySelector('[data-penline-block-handle-layer]') as HTMLElement
+    expect(layer.style.display).toBe('contents')
+    void t
+  })
+
+  it('a focus request no handle can honour returns false, and a later hover never steals the focus', () => {
+    const t = setup(sel([0, 0], 1))
+    act(() => t.editor().view!.focus())
+    // The caret block is not laid out: no handle can render for it.
+    const dom = t.editor().view!.renderer.elementAt([0])!
+    const real = dom.getBoundingClientRect
+    dom.getBoundingClientRect = () => rect({ left: 0, top: 0, width: 0, height: 0 })
+    let ok = true
+    act(() => {
+      ok = t.storage.focusHandle()
+    })
+    expect(ok).toBe(false)
+    expect(document.activeElement).toBe(t.root)
+    dom.getBoundingClientRect = real
+    pointer('pointermove', 100, 35)
+    expect(t.handle()).not.toBeNull()
+    pointer('pointermove', 100, 5)
+    expect(document.activeElement).toBe(t.root)
+  })
+})

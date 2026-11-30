@@ -25,7 +25,7 @@ const INTERNAL = [
   'validNode', 'writeDomSelection',
   // For plugins: placement, editable texts and the per-range step runner.
   'acceptsAt', 'blockAncestorOfType', 'defaultNodeAt', 'editableTextEntries', 'firstTextPath', 'isOpaque', 'mapSince',
-  'runStep', 'validAt',
+  'repeatedTypes', 'runStep', 'validAt',
 ]
 
 describe('the public API of @penline/core', () => {

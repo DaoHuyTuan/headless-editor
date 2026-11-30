@@ -24,7 +24,7 @@ export type { RegisteredMark, RegisteredNode, ValidateResult } from './plugin/re
 export type { ContentEdge, ContentMatch } from './schema/content-match'
 // Schema checks: whether nodes fit a content expression, one child at a content state, whether
 // content (one level, or a whole subtree) is valid; and the structural predicates they build on.
-export { fits, matchChild, validAt, validContent, validNode } from './schema/validate'
+export { fits, matchChild, repeatedTypes, validAt, validContent, validNode } from './schema/validate'
 export { blockAncestorOfType, blockAt, childrenAt, isBlock, isContainer, typeAt } from './schema/predicates'
 // Editable content: opaque elements (atoms, unknown types) and the editable texts of a subtree or range.
 export { editableTextEntries, isOpaque } from './model/editable'

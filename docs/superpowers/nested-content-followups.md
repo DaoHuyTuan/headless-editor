@@ -153,3 +153,11 @@ Plugin gaps:
 
 - The changeset is long; `plugin-api.md` lift table wording mentions only the single-range failure case.
 - JSDoc line width in `clipboard.ts` / `parse.ts`.
+
+## Block handle
+
+- Core `view.update` writes the DOM selection whenever the DOM selection is still inside the root, even while a
+  focusable element outside the root has the focus (`hasEditorFocus` counts the selection). Chromium then gives the
+  editor the focus back: each arrow-key move on a focused block handle fires an editor blur/focus pair (the handle
+  takes the focus back). Core fix: skip writing the DOM selection when `document.activeElement` is a focusable element
+  outside the root.
