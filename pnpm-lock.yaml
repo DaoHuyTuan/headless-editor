@@ -190,6 +190,9 @@ importers:
 
   apps/playground:
     dependencies:
+      '@penline/block-handle':
+        specifier: workspace:*
+        version: link:../../packages/plugins/block-handle
       '@penline/blockquote':
         specifier: workspace:*
         version: link:../../packages/plugins/blockquote

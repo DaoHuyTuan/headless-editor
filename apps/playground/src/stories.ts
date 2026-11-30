@@ -20,6 +20,7 @@ export type StoryId =
   | 'dividerButton'
   | 'link'
   | 'slashMenu'
+  | 'blockHandle'
 
 export interface Story {
   id: StoryId
@@ -153,6 +154,52 @@ const toggleDoc: Doc = {
       ],
     },
     { id: 'toggle-after', type: 'paragraph', data: {}, children: [{ text: 'after', marks: [] }] },
+  ],
+}
+
+const bhPara = (id: string, text: string) => ({ id, type: 'paragraph', data: {}, children: [{ text, marks: [] }] })
+const bhItem = (id: string, text: string, ...rest: Doc['children']) => ({ id, type: 'listItem', data: {}, children: [bhPara(`${id}-p`, text), ...rest] })
+const bhCell = (id: string, ...children: Doc['children']) => ({ id, type: 'tableCell', data: {}, children })
+
+/** Nested content to drag around: paragraphs, a nested list, a quote, a toggle and a table. */
+const blockHandleDoc: Doc = {
+  type: 'doc',
+  children: [
+    bhPara('bh-first', 'First paragraph'),
+    bhPara('bh-second', 'Second paragraph'),
+    {
+      id: 'bh-list',
+      type: 'bulletList',
+      data: {},
+      children: [
+        bhItem('bh-one', 'Item one', { id: 'bh-nested', type: 'bulletList', data: {}, children: [bhItem('bh-inner', 'Nested item')] }),
+        bhItem('bh-two', 'Item two'),
+      ],
+    },
+    { id: 'bh-quote', type: 'blockquote', data: {}, children: [bhPara('bh-quoted', 'Quoted paragraph')] },
+    {
+      id: 'bh-toggle',
+      type: 'toggle',
+      data: { open: true },
+      children: [
+        { id: 'bh-summary', type: 'toggleSummary', data: {}, children: [{ text: 'Toggle summary', marks: [] }] },
+        { id: 'bh-body', type: 'toggleBody', data: {}, children: [bhPara('bh-inside', 'Inside the toggle')] },
+      ],
+    },
+    {
+      id: 'bh-table',
+      type: 'table',
+      data: {},
+      children: [
+        {
+          id: 'bh-row',
+          type: 'tableRow',
+          data: {},
+          children: [bhCell('bh-cell-a', bhPara('bh-a1', 'Cell A1'), bhPara('bh-a2', 'Cell A2')), bhCell('bh-cell-b', bhPara('bh-b1', 'Cell B1'))],
+        },
+      ],
+    },
+    bhPara('bh-last', 'Last paragraph'),
   ],
 }
 
@@ -336,6 +383,15 @@ export const stories: readonly Story[] = [
     title: 'Slash menu',
     description: 'Type / at the start of a line or after a space; filter, then Enter or Tab to run a command, Escape to close.',
     content: '<p>Type / below to insert a block.</p><p></p>',
+  },
+  {
+    id: 'blockHandle',
+    group: 'Block handle',
+    slug: 'nested',
+    title: 'Block handle',
+    description:
+      'Hover a block and drag its handle to move it, into or out of lists, quotes, toggles and cells (Escape cancels); Ctrl/Cmd+Shift+ArrowUp / ArrowDown moves the caret block.',
+    content: blockHandleDoc,
   },
 ]
 
