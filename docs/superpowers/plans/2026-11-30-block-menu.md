@@ -1,7 +1,7 @@
 # @penline/block-menu plan
 
-Spec: `docs/superpowers/specs/2026-11-30-block-handle-design.md` (§4.3, §4.4, §5). Package `packages/plugins/block-menu`:
-`src/index.ts` (headless, core + block-handle only) and `src/react.tsx`. It plugs into `@penline/block-handle`'s
+Spec: `docs/superpowers/specs/2026-11-30-dnd-design.md` (§4.3, §4.4, §5). Package `packages/plugins/block-menu`:
+`src/index.ts` (headless, core + dnd only) and `src/react.tsx`. It plugs into `@penline/dnd`'s
 `onActivate` (registered in `onMount`, removed on unmount and in `destroy`); registering sets the handle's `popup`, so
 the handle gets `aria-haspopup="menu"`.
 
@@ -54,6 +54,6 @@ export function turnIntoCommand(type, data?) / duplicateBlocks / deleteBlocks  /
 
 1. Headless: items and defaults (flat and nested, can() per block), duplicate, delete, multi-block, undo, failing item.
 2. Storage: open/close/query/move/select, onActivate wiring, close on block removal, destroy.
-3. block-handle: `focusHandle(block?)` (focus the handle of a given block), for Escape after a keyboard open.
+3. dnd: `focusHandle(block?)` (focus the handle of a given block), for Escape after a keyboard open.
 4. React: opens on activation, keyboard, Escape focus, outside click, positioning flip.
 5. Playground + e2e `block-menu.spec.ts`; README, changesets, root README line.

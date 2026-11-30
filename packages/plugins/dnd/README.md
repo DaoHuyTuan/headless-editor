@@ -1,24 +1,24 @@
-# @penline/block-handle
+# @penline/dnd
 
-A block handle for penline: a handle beside the block under the pointer (or the caret's), to drag the block elsewhere
+A drag handle for penline: a handle beside the block under the pointer (or the caret's), to drag the block elsewhere
 or to act on it.
 
 > Pre-release (0.x): the API can still change between minor versions.
 
 ```sh
-npm install @penline/block-handle @penline/core
+npm install @penline/dnd @penline/core
 ```
 
-Entry points: `@penline/block-handle`, `@penline/block-handle/react`.
+Entry points: `@penline/dnd`, `@penline/dnd/react`.
 
 ```tsx
-import { blockHandle } from '@penline/block-handle'
-import { BlockHandle } from '@penline/block-handle/react'
+import { dnd } from '@penline/dnd'
+import { DragHandle } from '@penline/dnd/react'
 
-const plugins = [paragraph, blockquote, ...lists, blockHandle] as const
+const plugins = [paragraph, blockquote, ...lists, dnd] as const
 
 // Next to <EditorContent editor={editor} />:
-<BlockHandle editor={editor} />
+<DragHandle editor={editor} />
 ```
 
 ## Behaviour
@@ -86,7 +86,7 @@ const plugins = [paragraph, blockquote, ...lists, blockHandle] as const
 
 ```ts
 // In another plugin (e.g. a block menu):
-onMount: (ctx) => ctx.editor.storage.blockHandle.onActivate(({ editor, block, anchor, source }) => {
+onMount: (ctx) => ctx.editor.storage.dnd.onActivate(({ editor, block, anchor, source }) => {
   // block: { id, path }; anchor: the handle's DOMRect (or null); source: 'pointer' | 'keyboard'
   openMenu(editor, block, anchor)
 }),
@@ -94,7 +94,7 @@ onMount: (ctx) => ctx.editor.storage.blockHandle.onActivate(({ editor, block, an
 
 An activation listener that throws is reported (`console.error`); the others still run.
 
-`storage.blockHandle` also has `getState()` / `subscribe(listener)` (the state below), `activate(block, { anchor?,
+`storage.dnd` also has `getState()` / `subscribe(listener)` (the state below), `activate(block, { anchor?,
 source? })`, `setHover(block | null)`, `focusHandle(block?)` (the caret block's handle, or `block`'s) / `onFocusRequest(listener)` (a listener returns true when it focused a handle; `focusHandle` is false otherwise), `moveHandleBlock(block, dir)`,
 `onKeyboardMove(listener)`, `beginPointer(block, pointerEvent, { anchor? })` (what the React handle calls on
 `pointerdown`; refused while composing, released only by the same pointer and the primary button), `cancelDrag()` and
@@ -109,29 +109,29 @@ its line; with a measured `index` a binary search), `targetLine(view, target)`, 
 `isHandleBlock(editor, doc, path)`, `handleBlockAt(editor, doc, path)`, `blocksToMove(editor, block)`,
 `scrollParent(el)`, `blockLabel(type)`.
 
-State (`storage.blockHandle.getState()`, not in the editor state: a hover change dispatches no transaction):
+State (`storage.dnd.getState()`, not in the editor state: a hover change dispatches no transaction):
 `{ hover: { id, path } | null, dragging: { blocks, target } | null, via: 'pointer' | 'caret' | 'hidden' | null,
 popup: boolean }`.
 
 ## React
 
-`<BlockHandle editor ariaLabel? moveMessage? renderGhost? parts? classNames? />` renders, with `position: fixed`, in a
-`<div data-penline-block-handle-layer>` it inserts right after the editor root (with the visually hidden live region
-`data-penline-block-handle-status`):
+`<DragHandle editor ariaLabel? moveMessage? renderGhost? parts? classNames? />` renders, with `position: fixed`, in a
+`<div data-penline-drag-handle-layer>` it inserts right after the editor root (with the visually hidden live region
+`data-penline-drag-handle-status`):
 
 | Part | Element | Data attributes |
 |---|---|---|
-| `handle` (`classNames.root` too) | `<button>` at the block's left edge and first line (`transform: translateX(-100%)`) | `data-penline-block-handle`, `data-dragging` |
+| `handle` (`classNames.root` too) | `<button>` at the block's left edge and first line (`transform: translateX(-100%)`) | `data-penline-drag-handle`, `data-dragging` |
 | `icon` | `<span aria-hidden>` inside the handle, default `⋮⋮` | `data-part="icon"` |
 | `indicator` | `<div>` line during a drag over a valid target (`left`, `top`, `width`; style its height) | `data-penline-drop-indicator` |
 | `ghost` | `<div>` at the pointer during a drag (`pointer-events: none`) | `data-penline-drag-ghost` |
 
-`parts` replaces or hides (`false`) a part; `BlockHandleParts` are the defaults and `useBlockHandleContext()` gives the
-API inside the handle. `useBlockHandle(editor)` is the hook behind it (`block`, `dragging`, `coords`, `indicator`,
+`parts` replaces or hides (`false`) a part; `DragHandleParts` are the defaults and `useDragHandleContext()` gives the
+API inside the handle. `useDragHandle(editor)` is the hook behind it (`block`, `dragging`, `coords`, `indicator`,
 `pointer`, `announcement`, `activate`, `handleProps`) for a custom UI; it reads the storage with `useSyncExternalStore`.
 
 ```css
-[data-penline-block-handle] { margin-left: -4px; cursor: grab; }
+[data-penline-drag-handle] { margin-left: -4px; cursor: grab; }
 [data-penline-drop-indicator] { height: 2px; margin-top: -1px; background: #3b82f6; }
 [data-penline-drag-ghost] { opacity: 0.7; transform: translate(12px, 12px); }
 ```

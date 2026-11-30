@@ -1,7 +1,7 @@
-# @penline/block-handle plan
+# @penline/dnd plan
 
-Spec: `docs/superpowers/specs/2026-11-30-block-handle-design.md` (§4.1, §4.2, §4.4, §5). Package
-`packages/plugins/block-handle`: `src/index.ts` (headless, core only) and `src/react.tsx`. No core change planned: everything
+Spec: `docs/superpowers/specs/2026-11-30-dnd-design.md` (§4.1, §4.2, §4.4, §5). Package
+`packages/plugins/dnd`: `src/index.ts` (headless, core only) and `src/react.tsx`. No core change planned: everything
 is built on `@penline/core` and `@penline/core/internal` (`fits`, `childrenAt`, `typeAt`, `isBlock`, `editableTextEntries`,
 `isOpaque`, `transformPath`, `ContentMatch`).
 
@@ -11,7 +11,7 @@ is built on `@penline/core` and `@penline/core/internal` (`fits`, `childrenAt`, 
 export interface BlockRef { id: string; path: Path }
 export interface DropTarget { parent: Path; index: number }           // before child `index` of `parent`
 export interface DragState { blocks: BlockRef[]; target: DropTarget | null }
-export interface BlockHandleState {
+export interface DndState {
   hover: BlockRef | null                  // the block the handle is shown for
   dragging: DragState | null
   via: 'pointer' | 'caret' | 'hidden' | null  // why `hover` is what it is
@@ -19,14 +19,14 @@ export interface BlockHandleState {
 export interface ActivateEvent { editor: AnyEditor; block: BlockRef; anchor: DOMRect | null; source: 'pointer' | 'keyboard' }
 export type ActivateListener = (e: ActivateEvent) => void
 export type BlockFilter = (node: DeepReadonly<ElementNode>, path: Path, editor: AnyEditor) => boolean
-export interface BlockHandleOptions {
+export interface DndOptions {
   filter: BlockFilter | null              // default null: `isHandleBlock`
   dragThreshold: number                   // px, default 4
   autoScroll: boolean | { speed?: number; edge?: number }  // default true (speed 12 px/frame, edge 40 px)
   keyboard: boolean                       // Mod-Shift-ArrowUp/Down, default true
   hoverMargin: number                     // px left of the root still hovering a block, default 48
 }
-export interface BlockHandleStorage {
+export interface DndStorage {
   onActivate(listener: ActivateListener): () => void
   activate(block: BlockRef, info?: { anchor?: DOMRect | null; source?: 'pointer' | 'keyboard' }): void
   setHover(block: BlockRef | null): void
@@ -36,7 +36,7 @@ export interface BlockHandleStorage {
   onDragMove(listener: (p: { x: number; y: number }) => void): () => void
 }
 
-export const blockHandle: Plugin           // name 'blockHandle', no node
+export const dnd: Plugin           // name 'dnd', no node
 // commands
 moveBlock(from: Path | Path[], to: DropTarget): Command
 moveBlockUp(): Command
@@ -78,18 +78,18 @@ export function blockAtCoords(view: EditorView, x: number, y: number): BlockRef 
   and on `compositionstart`; a selection-only change shows the caret's block; blur hides a caret handle.
 
 ## React (`src/react.tsx`)
-- `useBlockHandle(editor, { ariaLabel? })` → `{ block, dragging, coords, indicator, ghost, handleProps }`.
-- `BlockHandleParts` (`Handle`, `Icon`, `Indicator`, `Ghost`), `<BlockHandle editor parts classNames ariaLabel renderGhost />`
-  through a portal to `document.body`. Attributes: `data-penline-block-handle` (+ `data-dragging`),
+- `useDragHandle(editor, { ariaLabel? })` → `{ block, dragging, coords, indicator, ghost, handleProps }`.
+- `DragHandleParts` (`Handle`, `Icon`, `Indicator`, `Ghost`), `<DragHandle editor parts classNames ariaLabel renderGhost />`
+  through a portal to `document.body`. Attributes: `data-penline-drag-handle` (+ `data-dragging`),
   `data-penline-drop-indicator`, `data-penline-drag-ghost`, `data-part="icon"`.
 
 ## Tests
-- `test/block-handle.test.ts` (headless): handle-block rule; `dropTargets` flat / list (into a list item, out of a nested
+- `test/dnd.test.ts` (headless): handle-block rule; `dropTargets` flat / list (into a list item, out of a nested
   list) / quote / toggle body / table cell (only into cells' block content) / invalid targets; `moveBlock` ops are
   `move_node` (+ `remove_node` of an emptied container), ids kept, one undo step restoring doc and selection, invalid →
   false with no ops, multi-block, chain; `moveBlockUp/Down` flat, nested, at edges; listeners and default select;
   hover state transitions; `targetAt` with mocked rects; drag controller (threshold, Escape, drop).
 - `test/react.test.tsx`: handle shows for hovered and caret blocks, activation fires listeners (Enter/click), default select,
   no focus stealing (mousedown prevented), indicator during a drag, parts/classNames.
-- `apps/playground/e2e/block-handle.spec.ts` (Chromium + WebKit): hover, drag below, into/out of a list item, inside a cell,
+- `apps/playground/e2e/dnd.spec.ts` (Chromium + WebKit): hover, drag below, into/out of a list item, inside a cell,
   Escape cancels, undo, keyboard move.

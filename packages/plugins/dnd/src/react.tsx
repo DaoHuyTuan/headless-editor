@@ -23,8 +23,8 @@ import {
   blockLabel,
   HANDLE_ATTR,
   targetLine,
-  type BlockHandleState,
-  type BlockHandleStorage,
+  type DndState,
+  type DndStorage,
   type BlockRef,
   type DragState,
   type IndicatorLine,
@@ -38,17 +38,17 @@ export const INDICATOR_ATTR = 'data-penline-drop-indicator'
 /** The attribute of the drag ghost. */
 export const GHOST_ATTR = 'data-penline-drag-ghost'
 /** The attribute of the container the parts are rendered in, right after the editor root. */
-export const LAYER_ATTR = 'data-penline-block-handle-layer'
+export const LAYER_ATTR = 'data-penline-drag-handle-layer'
 /** The attribute of the live region announcing keyboard moves. */
-export const STATUS_ATTR = 'data-penline-block-handle-status'
+export const STATUS_ATTR = 'data-penline-drag-handle-status'
 
-const storageOf = (editor: AnyEditor) => (editor.storage as unknown as { blockHandle?: BlockHandleStorage }).blockHandle
+const storageOf = (editor: AnyEditor) => (editor.storage as unknown as { dnd?: DndStorage }).dnd
 
-const EMPTY: BlockHandleState = { hover: null, dragging: null, via: null, popup: false }
+const EMPTY: DndState = { hover: null, dragging: null, via: null, popup: false }
 const noop = () => () => {}
 
 /** Where the handle goes: the block's left edge and its first line (viewport coordinates). */
-export interface BlockHandleCoords {
+export interface DragHandleCoords {
   left: number
   top: number
   height: number
@@ -63,7 +63,7 @@ function nodeOf(editor: AnyEditor, block: BlockRef): DeepReadonly<ElementNode> |
   }
 }
 
-function coordsOf(editor: AnyEditor, block: BlockRef): BlockHandleCoords | null {
+function coordsOf(editor: AnyEditor, block: BlockRef): DragHandleCoords | null {
   const view = editor.view
   const dom = view?.renderer.elementAt(block.path)
   if (!view || !dom) return null
@@ -81,7 +81,7 @@ function coordsOf(editor: AnyEditor, block: BlockRef): BlockHandleCoords | null 
 }
 
 /** The handle's accessible name: a fixed string, or one per block. */
-export type BlockHandleLabel = string | ((block: { type: string; label: string }) => string)
+export type DragHandleLabel = string | ((block: { type: string; label: string }) => string)
 
 const defaultLabel = ({ label }: { label: string }) => `Drag or open actions for ${label}`
 
@@ -93,13 +93,13 @@ export function defaultMoveMessage(event: KeyboardMoveEvent): string {
 }
 
 /** @experimental Level 4 customization API; may change without a deprecation cycle. */
-export interface BlockHandleApi {
+export interface DndApi {
   /** The block the handle is shown for (`storage.getState().hover`); null when hidden. */
   block: BlockRef | null
   /** The drag in progress, or null. */
   dragging: DragState | null
   /** Where the handle goes; null while hidden or not laid out. */
-  coords: BlockHandleCoords | null
+  coords: DragHandleCoords | null
   /** The drop indicator line during a drag over a valid target; null otherwise. */
   indicator: IndicatorLine | null
   /** The pointer during a drag (for a ghost); null otherwise. */
@@ -109,7 +109,7 @@ export interface BlockHandleApi {
   /** Activates the handle (`storage.activate`) with the handle's rect as anchor, when shown. */
   activate(source: 'pointer' | 'keyboard', anchor?: DOMRect | null): void
   /**
-   * Props of the handle button: `data-penline-block-handle` (`data-dragging` during a drag),
+   * Props of the handle button: `data-penline-drag-handle` (`data-dragging` during a drag),
    * `aria-label` (per block), `aria-haspopup="menu"` while an activation listener is registered,
    * `type="button"`, and a `ref` (the hook focuses it on `storage.focusHandle()`, `Alt-F10` by
    * default). `pointerdown` starts a press (`storage.beginPointer`: a drag past the threshold, else an
@@ -132,16 +132,16 @@ export interface BlockHandleApi {
 }
 
 /**
- * The block handle's behaviour for an editor that has the block handle plugin: its state (through
+ * The drag handle's behaviour for an editor that has the drag handle plugin: its state (through
  * `useSyncExternalStore` on the plugin's storage), where the handle and the drop indicator go, and
  * the handle's props. Re-renders on state changes, doc changes, drag moves, and while shown on any
  * scroll or window resize (the positions follow).
  * @experimental Level 4 customization API; may change without a deprecation cycle.
  */
-export function useBlockHandle(
+export function useDragHandle(
   editor: AnyEditor,
-  { ariaLabel = defaultLabel, moveMessage = defaultMoveMessage }: { ariaLabel?: BlockHandleLabel; moveMessage?: (event: KeyboardMoveEvent) => string } = {},
-): BlockHandleApi {
+  { ariaLabel = defaultLabel, moveMessage = defaultMoveMessage }: { ariaLabel?: DragHandleLabel; moveMessage?: (event: KeyboardMoveEvent) => string } = {},
+): DndApi {
   const storage = storageOf(editor)
   const state = useSyncExternalStore(storage?.subscribe ?? noop, storage?.getState ?? (() => EMPTY), () => EMPTY)
   useEditorState(editor, (s) => s.doc)
@@ -243,7 +243,7 @@ export function useBlockHandle(
 }
 
 /**
- * The container the parts render in: a `<div data-penline-block-handle-layer>` inserted right after
+ * The container the parts render in: a `<div data-penline-drag-handle-layer>` inserted right after
  * the editor root (so the handle comes next to the editor in the tab order), removed on unmount.
  * Null until the editor is mounted.
  */
@@ -266,26 +266,26 @@ function useLayer(editor: AnyEditor): HTMLElement | null {
   return layer && layer.isConnected ? layer : null
 }
 
-const BlockHandleContext = createContext<BlockHandleApi | null>(null)
+const DragHandleContext = createContext<DndApi | null>(null)
 const LayerContext = createContext<HTMLElement | null>(null)
 
 /**
- * The `BlockHandleApi` provided by `BlockHandleParts.Handle`, for replacement parts.
+ * The `DndApi` provided by `DragHandleParts.Handle`, for replacement parts.
  * @experimental Level 3 customization API; may change without a deprecation cycle.
  */
-export function useBlockHandleContext(): BlockHandleApi {
-  const value = useContext(BlockHandleContext)
-  if (!value) throw new Error('@penline/block-handle: BlockHandle parts must be rendered inside <BlockHandleParts.Handle>')
+export function useDragHandleContext(): DndApi {
+  const value = useContext(DragHandleContext)
+  if (!value) throw new Error('@penline/dnd: DragHandle parts must be rendered inside <DragHandleParts.Handle>')
   return value
 }
 
 /** @experimental */
-export interface BlockHandlePartProps {
+export interface DragHandlePartProps {
   className?: string
   children?: ReactNode
 }
 
-/** Renders into the layer after the editor root (`document.body` outside `BlockHandle`). */
+/** Renders into the layer after the editor root (`document.body` outside `DragHandle`). */
 function usePortal() {
   const layer = useContext(LayerContext)
   return (node: ReactNode) => {
@@ -295,18 +295,18 @@ function usePortal() {
 }
 
 /**
- * The parts of the block handle, each rendered with `position: fixed` in the
- * `<div data-penline-block-handle-layer>` that `BlockHandle` inserts right after the editor root.
- * `Handle` is the `<button data-penline-block-handle>` (while shown) at the block's left edge and
+ * The parts of the drag handle, each rendered with `position: fixed` in the
+ * `<div data-penline-drag-handle-layer>` that `DragHandle` inserts right after the editor root.
+ * `Handle` is the `<button data-penline-drag-handle>` (while shown) at the block's left edge and
  * first line (`left`, `top`, `height`; `transform: translateX(-100%)` puts it left of the block),
- * providing the `BlockHandleApi` to its children; `Icon` is a `<span data-part="icon" aria-hidden>`
+ * providing the `DndApi` to its children; `Icon` is a `<span data-part="icon" aria-hidden>`
  * (default glyph `⋮⋮`); `Indicator` is the `<div data-penline-drop-indicator>` line (`left`, `top`,
  * `width`) during a drag over a valid target; `Ghost` is the `<div data-penline-drag-ghost>` at the
  * pointer during a drag (`pointer-events: none`).
  * @experimental Level 3 customization API; may change without a deprecation cycle.
  */
-export const BlockHandleParts = {
-  Handle({ value, className, children }: BlockHandlePartProps & { value: BlockHandleApi }) {
+export const DragHandleParts = {
+  Handle({ value, className, children }: DragHandlePartProps & { value: DndApi }) {
     const portal = usePortal()
     if (!value.coords) return null
     const style: CSSProperties = {
@@ -317,21 +317,21 @@ export const BlockHandleParts = {
       transform: 'translateX(-100%)',
     }
     return portal(
-      <BlockHandleContext.Provider value={value}>
+      <DragHandleContext.Provider value={value}>
         <button {...value.handleProps} className={className} style={style}>
           {children}
         </button>
-      </BlockHandleContext.Provider>,
+      </DragHandleContext.Provider>,
     )
   },
-  Icon({ className, children }: BlockHandlePartProps) {
+  Icon({ className, children }: DragHandlePartProps) {
     return (
       <span data-part="icon" aria-hidden="true" className={className}>
         {children ?? '⋮⋮'}
       </span>
     )
   },
-  Indicator({ value, className, children }: BlockHandlePartProps & { value: BlockHandleApi }) {
+  Indicator({ value, className, children }: DragHandlePartProps & { value: DndApi }) {
     const portal = usePortal()
     if (!value.indicator) return null
     const { left, top, width } = value.indicator
@@ -341,7 +341,7 @@ export const BlockHandleParts = {
       </div>,
     )
   },
-  Ghost({ value, className, children }: BlockHandlePartProps & { value: BlockHandleApi }) {
+  Ghost({ value, className, children }: DragHandlePartProps & { value: DndApi }) {
     const portal = usePortal()
     if (!value.dragging || !value.pointer) return null
     return portal(
@@ -358,16 +358,16 @@ export const BlockHandleParts = {
 }
 
 type Parts = {
-  handle: ComponentType<BlockHandlePartProps & { value: BlockHandleApi }>
-  icon: ComponentType<BlockHandlePartProps>
-  indicator: ComponentType<BlockHandlePartProps & { value: BlockHandleApi }>
-  ghost: ComponentType<BlockHandlePartProps & { value: BlockHandleApi }>
+  handle: ComponentType<DragHandlePartProps & { value: DndApi }>
+  icon: ComponentType<DragHandlePartProps>
+  indicator: ComponentType<DragHandlePartProps & { value: DndApi }>
+  ghost: ComponentType<DragHandlePartProps & { value: DndApi }>
 }
 
-export interface BlockHandleProps extends ViewCustomization<Parts> {
+export interface DragHandleProps extends ViewCustomization<Parts> {
   editor: AnyEditor
   /** The handle's accessible name, or a function of the block's type. Default `Drag or open actions for <type>` (`bullet list`, `paragraph`…). */
-  ariaLabel?: BlockHandleLabel
+  ariaLabel?: DragHandleLabel
   /** The announcement of a keyboard move. Default `defaultMoveMessage` (`Paragraph moved up`). */
   moveMessage?: (event: KeyboardMoveEvent) => string
   /** The ghost's content. Default: the text of the first dragged block (80 characters at most), and `+N` for the others. */
@@ -406,26 +406,26 @@ const visuallyHidden: CSSProperties = {
 }
 
 /**
- * Default block handle; render it once next to `EditorContent`. Shows a handle beside the hovered
+ * Default drag handle; render it once next to `EditorContent`. Shows a handle beside the hovered
  * block (or the caret's, while the editor has the focus), hidden while typing; drag it to move the
  * block (a drop indicator shows where it lands, a ghost follows the pointer; Escape cancels), click
  * it (or press Enter / Space on it) to activate it. `Alt-F10` (the `focusKey` option) focuses it;
  * ArrowUp / ArrowDown on it move the block, Escape goes back to the editor. Everything renders in a
- * `<div data-penline-block-handle-layer>` right after the editor root, with a visually hidden live
- * region (`data-penline-block-handle-status`, `role="status"`) announcing keyboard moves. Stable
- * attributes: `data-penline-block-handle` (`data-dragging`), `data-part="icon"`,
+ * `<div data-penline-drag-handle-layer>` right after the editor root, with a visually hidden live
+ * region (`data-penline-drag-handle-status`, `role="status"`) announcing keyboard moves. Stable
+ * attributes: `data-penline-drag-handle` (`data-dragging`), `data-part="icon"`,
  * `data-penline-drop-indicator`, `data-penline-drag-ghost`. `parts` / `classNames` keys: `handle`
  * (`classNames.root` too), `icon`, `indicator`, `ghost`.
  */
-export function BlockHandle({ editor, ariaLabel, moveMessage, renderGhost = defaultGhost, parts, classNames }: BlockHandleProps) {
-  const api = useBlockHandle(editor, { ariaLabel, moveMessage })
+export function DragHandle({ editor, ariaLabel, moveMessage, renderGhost = defaultGhost, parts, classNames }: DragHandleProps) {
+  const api = useDragHandle(editor, { ariaLabel, moveMessage })
   const layer = useLayer(editor)
   const P = resolveParts<Parts>(
     {
-      handle: BlockHandleParts.Handle,
-      icon: BlockHandleParts.Icon,
-      indicator: BlockHandleParts.Indicator,
-      ghost: BlockHandleParts.Ghost,
+      handle: DragHandleParts.Handle,
+      icon: DragHandleParts.Icon,
+      indicator: DragHandleParts.Indicator,
+      ghost: DragHandleParts.Ghost,
     },
     parts,
   )

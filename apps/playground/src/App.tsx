@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BlockHandle } from '@penline/block-handle/react'
+import { DragHandle } from '@penline/dnd/react'
 import { BlockMenu } from '@penline/block-menu/react'
 import { ButtonView } from '@penline/button/react'
 import { CodeBlockView } from '@penline/code-block/react'
@@ -26,7 +26,7 @@ import { useStory } from './use-story'
 // (an inline object would re-render every node view of the type).
 // `?nativeToggle=1` leaves toggles to their renderHTML (`<details>` / `<summary>`, no React view).
 const nativeToggle = new URLSearchParams(window.location.search).get('nativeToggle') === '1'
-// `?noBlockMenu=1` leaves @penline/block-menu out: activating a block handle then selects its block.
+// `?noBlockMenu=1` leaves @penline/block-menu out: activating a drag handle then selects its block.
 const noBlockMenu = new URLSearchParams(window.location.search).get('noBlockMenu') === '1'
 // The same type either way: the menu adds no commands, and BlockMenu renders nothing without its storage.
 const editorPlugins = noBlockMenu ? (plugins.filter((p) => p !== blockMenu) as unknown as typeof plugins) : plugins
@@ -60,7 +60,7 @@ const slashMenuClassNames = {
   item: 'flex cursor-pointer items-baseline gap-2 px-2.5 py-0.5 data-[selected]:bg-blue-600 data-[selected]:text-white',
   empty: 'px-2.5 py-0.5 text-neutral-500',
 }
-const blockHandleClassNames = {
+const dragHandleClassNames = {
   handle:
     'z-10 -ml-1 flex w-5 cursor-grab items-center justify-center rounded text-neutral-400 hover:bg-neutral-200 hover:text-neutral-700 data-[dragging]:cursor-grabbing',
   icon: 'text-xs leading-none tracking-[-2px]',
@@ -140,7 +140,7 @@ export function App() {
         <TagSuggestion editor={editor} classNames={suggestionClassNames} />
         <LinkPopover editor={editor} classNames={linkPopoverClassNames} />
         <SlashMenu editor={editor} classNames={slashMenuClassNames} />
-        <BlockHandle editor={editor} classNames={blockHandleClassNames} />
+        <DragHandle editor={editor} classNames={dragHandleClassNames} />
         {!noBlockMenu && <BlockMenu editor={editor} classNames={blockMenuClassNames} />}
         <details data-testid="doc-panel" className="mt-4" onToggle={(e) => setDocOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer font-semibold">Document</summary>

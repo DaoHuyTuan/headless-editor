@@ -1,7 +1,7 @@
 {
-  "name": "@penline/block-handle",
+  "name": "@penline/dnd",
   "version": "0.1.0",
-  "description": "Block handle for penline: drag and drop of blocks, keyboard moves, and an activation extension point.",
+  "description": "Drag and drop for penline: drag and drop of blocks, keyboard moves, and an activation extension point.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -17,7 +17,7 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/DaoHuyTuan/headless-editor.git",
-    "directory": "packages/plugins/block-handle"
+    "directory": "packages/plugins/dnd"
   },
   "bugs": {
     "url": "https://github.com/DaoHuyTuan/headless-editor/issues"

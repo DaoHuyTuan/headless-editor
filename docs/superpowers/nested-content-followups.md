@@ -154,11 +154,11 @@ Plugin gaps:
 - The changeset is long; `plugin-api.md` lift table wording mentions only the single-range failure case.
 - JSDoc line width in `clipboard.ts` / `parse.ts`.
 
-## Block handle
+## Drag and drop
 
 - Core `view.update` writes the DOM selection whenever the DOM selection is still inside the root, even while a
   focusable element outside the root has the focus (`hasEditorFocus` counts the selection). Chromium then gives the
-  editor the focus back: each arrow-key move on a focused block handle fires an editor blur/focus pair (the handle
+  editor the focus back: each arrow-key move on a focused drag handle fires an editor blur/focus pair (the handle
   takes the focus back). Core fix: skip writing the DOM selection when `document.activeElement` is a focusable element
   outside the root.
 
@@ -171,6 +171,6 @@ Plugin gaps:
 - A code block holding several lines has no Text item (`setBlockType` refuses the `\n`); it could split at each `\n`
   into paragraphs.
 - The handle has `aria-haspopup="menu"` but no `aria-expanded` / `aria-controls` while the menu is open (the menu is
-  rendered by another package; block-handle would need a way to learn the open state and the menu id).
+  rendered by another package; dnd would need a way to learn the open state and the menu id).
 - A pointer press outside the menu on a spot that takes no focus gives the editor the focus for a moment (the closing
   menu hands it over before the browser moves it, if it does).

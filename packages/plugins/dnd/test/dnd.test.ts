@@ -21,7 +21,7 @@ import { tablePlugins } from '@penline/table'
 import { togglePlugins } from '@penline/toggle'
 import {
   blockAtCoords,
-  blockHandle,
+  dnd,
   blocksToMove,
   canMoveBlocks,
   dropTargets,
@@ -31,9 +31,9 @@ import {
   scrollParent,
   targetAt,
   type ActivateEvent,
-  type BlockHandleOptions,
-  type BlockHandleState,
-  type BlockHandleStorage,
+  type DndOptions,
+  type DndState,
+  type DndStorage,
   type DropTarget,
 } from '../src/index'
 
@@ -48,7 +48,7 @@ const row = (...cells: Node[]) => el('tableRow', ...cells)
 const table = (...rows: Node[]) => el('table', ...rows)
 const img = () => atomEl('image', { src: 'https://example.com/a.png' })
 
-const plugins = [paragraph, blockquote, image, ...lists, ...togglePlugins, ...tablePlugins, blockHandle] as const
+const plugins = [paragraph, blockquote, image, ...lists, ...togglePlugins, ...tablePlugins, dnd] as const
 type AnyEditor = Editor<readonly AnyPlugin[]>
 
 let errors: ReturnType<typeof vi.spyOn>
@@ -63,9 +63,9 @@ afterEach(() => {
   expect(calls).toEqual([])
 })
 
-function setup(content: Doc, selection?: Selection, options: Partial<BlockHandleOptions> = {}) {
+function setup(content: Doc, selection?: Selection, options: Partial<DndOptions> = {}) {
   const editor = createTestEditor({
-    plugins: [paragraph, blockquote, image, ...lists, ...togglePlugins, ...tablePlugins, blockHandle.configure(options)] as const,
+    plugins: [paragraph, blockquote, image, ...lists, ...togglePlugins, ...tablePlugins, dnd.configure(options)] as const,
     doc: content,
     selection,
   })
@@ -90,8 +90,8 @@ const idAt = (editor: { state: { doc: DeepReadonly<Doc> } }, path: Path): string
   for (const i of path) node = (node as unknown as { children: DeepReadonly<Node>[] }).children[i]!
   return (node as { id: string }).id
 }
-const storageOf = (editor: unknown) => (editor as { storage: { blockHandle: BlockHandleStorage } }).storage.blockHandle
-const stateOf = (editor: unknown): BlockHandleState => storageOf(editor).getState()
+const storageOf = (editor: unknown) => (editor as { storage: { dnd: DndStorage } }).storage.dnd
+const stateOf = (editor: unknown): DndState => storageOf(editor).getState()
 const t = (parent: Path, index: number): DropTarget => ({ parent, index })
 
 describe('isHandleBlock / handleBlockAt', () => {
@@ -390,9 +390,9 @@ describe('activation', () => {
     const fakeMenu = definePlugin({
       name: 'fakeMenu',
       onMount: (ctx) =>
-        (ctx.editor.storage as unknown as { blockHandle: BlockHandleStorage }).blockHandle.onActivate(({ block, editor, source }) => {
+        (ctx.editor.storage as unknown as { dnd: DndStorage }).dnd.onActivate(({ block, editor, source }) => {
           opened.push(`${block.id}:${source}`)
-          ;(editor as unknown as Editor<readonly [typeof blockHandle]>).commands.moveBlock(block.path, { parent: [], index: 2 })
+          ;(editor as unknown as Editor<readonly [typeof dnd]>).commands.moveBlock(block.path, { parent: [], index: 2 })
         }),
     })
     const e = createTestEditor({ plugins: [...plugins, fakeMenu] as const, doc: doc(p('A'), p('B')) })
@@ -461,7 +461,7 @@ type Box = { left: number; top: number; width: number; height: number }
 function rect(b: Box): DOMRect {
   return { x: b.left, y: b.top, left: b.left, top: b.top, width: b.width, height: b.height, right: b.left + b.width, bottom: b.top + b.height, toJSON: () => ({}) } as DOMRect
 }
-function mounted(content: Doc, selection?: Selection, options: Partial<BlockHandleOptions> = {}) {
+function mounted(content: Doc, selection?: Selection, options: Partial<DndOptions> = {}) {
   const e = setup(content, selection, options)
   const host = document.createElement('div')
   document.body.append(host)
@@ -533,7 +533,7 @@ describe('targetAt / blockAtCoords', () => {
 describe('drag controller', () => {
   const pointer = (type: string, x: number, y: number) =>
     document.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }))
-  const setupFlat = (options: Partial<BlockHandleOptions> = {}) => {
+  const setupFlat = (options: Partial<DndOptions> = {}) => {
     const m = mounted(doc(p('A'), p('B'), p('C')), sel([1, 0], 0), options)
     m.boxes(
       [

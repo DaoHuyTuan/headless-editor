@@ -1,6 +1,6 @@
 /**
  * Block menu (`@penline/block-menu`): a behaviour-only plugin (no node) that opens a menu for a block
- * when its handle is activated (`@penline/block-handle`'s `onActivate`): "Turn into" items, Duplicate
+ * when its handle is activated (`@penline/dnd`'s `onActivate`): "Turn into" items, Duplicate
  * and Delete by default. The plugin name is `blockMenu`. The menu's state lives in the plugin storage
  * (`getState` / `subscribe`), not in the editor state. The React menu is in `@penline/block-menu/react`.
  *
@@ -35,7 +35,7 @@ import {
   type Transaction,
 } from '@penline/core'
 import { childrenAt, editableTextEntries, isOpaque, mapSince, typeAt, validAt, validContent } from '@penline/core/internal'
-import { blocksToMove, isHandleBlock, type BlockHandleStorage, type BlockRef } from '@penline/block-handle'
+import { blocksToMove, isHandleBlock, type DndStorage, type BlockRef } from '@penline/dnd'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
 type ReadDoc = DeepReadonly<Doc>
@@ -116,7 +116,7 @@ export interface BlockMenuStorage {
   open(block: BlockRef, info?: { anchor?: DOMRect | null; source?: 'pointer' | 'keyboard' }): boolean
   /**
    * Closes the menu. With `focus`, gives the focus back: to the block's handle when the menu was
-   * opened by keyboard (`blockHandle.focusHandle(block)`), else (or when that fails) to the editor.
+   * opened by keyboard (`dnd.focusHandle(block)`), else (or when that fails) to the editor.
    */
   close(options?: { focus?: boolean }): void
   /** Filters the items (`filter` option); the highlight goes back to the first. */
@@ -608,8 +608,8 @@ interface Internal {
 const internals = new WeakMap<BlockMenuStorage, Internal>()
 
 /**
- * Block menu: opens a menu for a block when its handle (`@penline/block-handle`, required before it in
- * the plugin list) is activated, by registering on `storage.blockHandle.onActivate` while a view is
+ * Block menu: opens a menu for a block when its handle (`@penline/dnd`, required before it in
+ * the plugin list) is activated, by registering on `storage.dnd.onActivate` while a view is
  * mounted (so the handle has `aria-haspopup="menu"`); activating the handle of the open block closes it. The menu acts on the activated block, or on the
  * main range's run of sibling blocks when it holds the block (`blocksToMove`). Items: the `items`
  * option (`defaultBlockMenuItems` by default), built when the menu opens and again after each doc
@@ -696,7 +696,7 @@ export const blockMenu = definePlugin({
         builtFor = null
         set(CLOSED)
         if (!focus) return
-        const handle = (editor().storage as unknown as { blockHandle?: BlockHandleStorage }).blockHandle
+        const handle = (editor().storage as unknown as { dnd?: DndStorage }).dnd
         if (was.source === 'keyboard' && was.block && handle?.focusHandle({ id: was.block.id, path: was.block.path })) return
         editor().view?.focus()
       },
@@ -747,7 +747,7 @@ export const blockMenu = definePlugin({
   },
   onMount: (ctx) => {
     const storage = ctx.storage!
-    const handle = (ctx.editor.storage as unknown as { blockHandle?: BlockHandleStorage }).blockHandle
+    const handle = (ctx.editor.storage as unknown as { dnd?: DndStorage }).dnd
     const off = handle?.onActivate(({ block, anchor, source }) => {
       // The handle of the open block toggles the menu closed.
       const s = storage.getState()

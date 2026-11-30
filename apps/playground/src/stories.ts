@@ -20,7 +20,7 @@ export type StoryId =
   | 'dividerButton'
   | 'link'
   | 'slashMenu'
-  | 'blockHandle'
+  | 'dnd'
   | 'blockMenu'
 
 export interface Story {
@@ -163,7 +163,7 @@ const bhItem = (id: string, text: string, ...rest: Doc['children']) => ({ id, ty
 const bhCell = (id: string, ...children: Doc['children']) => ({ id, type: 'tableCell', data: {}, children })
 
 /** Nested content to drag around: paragraphs, a nested list, a quote, a toggle and a table. */
-const blockHandleDoc: Doc = {
+const dndDoc: Doc = {
   type: 'doc',
   children: [
     bhPara('bh-first', 'First paragraph'),
@@ -386,22 +386,22 @@ export const stories: readonly Story[] = [
     content: '<p>Type / below to insert a block.</p><p></p>',
   },
   {
-    id: 'blockHandle',
-    group: 'Block handle',
+    id: 'dnd',
+    group: 'Drag and drop',
     slug: 'nested',
-    title: 'Block handle',
+    title: 'Drag and drop',
     description:
       'Hover a block and drag its handle to move it, into or out of lists, quotes, toggles and cells (Escape cancels); Ctrl/Cmd+Shift+ArrowUp / ArrowDown moves the caret block.',
-    content: blockHandleDoc,
+    content: dndDoc,
   },
   {
     id: 'blockMenu',
-    group: 'Block handle',
+    group: 'Drag and drop',
     slug: 'menu',
     title: 'Block menu',
     description:
       'Click a block’s handle (or press Alt-F10, then Enter) to open its menu: turn it into another type, duplicate or delete it; Escape closes the menu.',
-    content: blockHandleDoc,
+    content: dndDoc,
   },
 ]
 

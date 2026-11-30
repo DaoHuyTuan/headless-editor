@@ -20,7 +20,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { AnyPlugin, Editor } from '@penline/core'
 import { dataAttrs, resolveParts, type ViewCustomization } from '@penline/react'
-import { HANDLE_ATTR, type BlockHandleStorage } from '@penline/block-handle'
+import { HANDLE_ATTR, type DndStorage } from '@penline/dnd'
 import type { BlockMenuItem, BlockMenuState, BlockMenuStorage, BlockMenuTarget } from './index'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
@@ -135,7 +135,7 @@ const PRINTABLE = /^\S$/u
  * search field a printable key highlights the next item starting with it. A pointer press outside the
  * menu (but not on the handle of its block, whose activation closes it) closes it, and so does the focus
  * leaving it for another element; when it closes with the focus inside (its block removed, say), the
- * editor gets the focus. Pointer moves over the menu do not reach the document (the block handle does
+ * editor gets the focus. Pointer moves over the menu do not reach the document (the drag handle does
  * not follow the pointer under it).
  * @experimental Level 4 customization API; may change without a deprecation cycle.
  */
@@ -180,7 +180,7 @@ export function useBlockMenu(editor: AnyEditor, { ariaLabel = 'Block actions', s
       if (el && e.target instanceof Node && el.contains(e.target)) return
       // A press on the handle of the menu's own block: its activation toggles the menu closed.
       const onHandle = e.target instanceof Element && e.target.closest(`[${HANDLE_ATTR}]`)
-      const hover = (editor.storage as unknown as { blockHandle?: BlockHandleStorage }).blockHandle?.getState().hover
+      const hover = (editor.storage as unknown as { dnd?: DndStorage }).dnd?.getState().hover
       if (onHandle && hover && hover.id === storage?.getState().block?.id) return
       storage?.close()
     }
@@ -252,7 +252,7 @@ export function useBlockMenu(editor: AnyEditor, { ariaLabel = 'Block actions', s
     setQuery: (q) => storage?.setQuery(q),
     popupProps: {
       ref: popupRef,
-      // The block handle follows the pointer through the document: not under the menu.
+      // The drag handle follows the pointer through the document: not under the menu.
       onPointerMove: (e) => e.stopPropagation(),
       onKeyDown: (e) => {
         if (e.nativeEvent.isComposing) return
@@ -501,7 +501,7 @@ function DefaultItemContent({ item }: { item: BlockMenuItem }) {
 }
 
 /**
- * Default block menu; render it once next to `EditorContent` (and `BlockHandle`). Opens when a block
+ * Default block menu; render it once next to `EditorContent` (and `DragHandle`). Opens when a block
  * handle is activated, at the handle, for that block (see `useBlockMenu` for the keys and the focus).
  * Stable attributes: `data-penline-block-menu`, `data-open` and `data-placement` on the popup,
  * `role="menu"` / `role="menuitem"`, `data-selected` on the highlighted item, `data-part` on the

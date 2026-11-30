@@ -33,7 +33,7 @@ const INITIAL = [
 ]
 
 const block = (page: Page, id: string) => page.locator(`[data-testid=editor] [data-penline-id="${id}"]`).first()
-const handle = (page: Page) => page.locator('[data-penline-block-handle]')
+const handle = (page: Page) => page.locator('[data-penline-drag-handle]')
 const menu = (page: Page) => page.locator('[data-penline-block-menu] [role=menu]')
 const item = (page: Page, name: string) => page.getByRole('menuitem', { name, exact: true })
 const editorFocused = (page: Page) => page.evaluate(() => window.editor.view!.root.contains(document.activeElement))

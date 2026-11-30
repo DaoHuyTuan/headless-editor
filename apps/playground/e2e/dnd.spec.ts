@@ -6,7 +6,7 @@ let errors: string[]
 
 test.beforeEach(async ({ page }) => {
   errors = collectErrors(page)
-  await openScenario(page, 'blockHandle')
+  await openScenario(page, 'dnd')
   // Picking the story in the sidebar may scroll the page: measure from the top.
   await page.evaluate(() => window.scrollTo(0, 0))
 })
@@ -34,7 +34,7 @@ const INITIAL = [
 ]
 
 const block = (page: Page, id: string) => page.locator(`[data-testid=editor] [data-penline-id="${id}"]`).first()
-const handle = (page: Page) => page.locator('[data-penline-block-handle]')
+const handle = (page: Page) => page.locator('[data-penline-drag-handle]')
 const indicator = (page: Page) => page.locator('[data-penline-drop-indicator]')
 
 async function box(page: Page, id: string) {
@@ -174,7 +174,7 @@ test('keyboard: Mod-Shift-ArrowUp / ArrowDown move the caret block', async ({ pa
 })
 
 test('without a block menu (?noBlockMenu=1), clicking the handle selects the block and keeps the editor focused', async ({ page }) => {
-  await openScenario(page, 'blockHandle', '/?noBlockMenu=1')
+  await openScenario(page, 'dnd', '/?noBlockMenu=1')
   await page.evaluate(() => window.scrollTo(0, 0))
   await setCaret(page, [0, 0], 0)
   const h = await hoverHandle(page, 'bh-quote')
@@ -254,7 +254,7 @@ test('Alt-F10 focuses the caret block’s handle; ArrowDown moves the block, ann
   await expect(handle(page)).toBeFocused()
   await page.keyboard.press('ArrowDown')
   expect((await shape(page)).slice(0, 2)).toEqual(['Second paragraph', 'First paragraph'])
-  await expect(page.locator('[data-penline-block-handle-status]')).toHaveText('Paragraph moved down')
+  await expect(page.locator('[data-penline-drag-handle-status]')).toHaveText('Paragraph moved down')
   await expect(handle(page)).toBeFocused()
   await page.keyboard.press('Escape')
   expect(await page.evaluate(() => window.editor.view!.root.contains(document.activeElement))).toBe(true)

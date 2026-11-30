@@ -1,35 +1,35 @@
 # @penline/block-menu
 
-A block menu for penline: activate a block's handle (`@penline/block-handle`) to turn the block into another type,
+A block menu for penline: activate a block's handle (`@penline/dnd`) to turn the block into another type,
 duplicate it or delete it.
 
 > Pre-release (0.x): the API can still change between minor versions.
 
 ```sh
-npm install @penline/block-menu @penline/block-handle @penline/core
+npm install @penline/block-menu @penline/dnd @penline/core
 ```
 
 Entry points: `@penline/block-menu`, `@penline/block-menu/react`.
 
 ```tsx
-import { blockHandle } from '@penline/block-handle'
-import { BlockHandle } from '@penline/block-handle/react'
+import { dnd } from '@penline/dnd'
+import { DragHandle } from '@penline/dnd/react'
 import { blockMenu } from '@penline/block-menu'
 import { BlockMenu } from '@penline/block-menu/react'
 
-// blockHandle before blockMenu.
-const plugins = [paragraph, blockquote, ...lists, blockHandle, blockMenu] as const
+// dnd before blockMenu.
+const plugins = [paragraph, blockquote, ...lists, dnd, blockMenu] as const
 
 // Next to <EditorContent editor={editor} />:
-<BlockHandle editor={editor} />
+<DragHandle editor={editor} />
 <BlockMenu editor={editor} />
 ```
 
 ## Behaviour
 
-- **Opening.** While a view is mounted, the plugin registers on `storage.blockHandle.onActivate`, so the handle gets
+- **Opening.** While a view is mounted, the plugin registers on `storage.dnd.onActivate`, so the handle gets
   `aria-haspopup="menu"` and a click on it (or Enter / Space on the focused handle, `Alt-F10` focuses it) opens the menu
-  for its block, at the handle; activating the handle of the open block closes it again. Without `@penline/block-handle` nothing opens it but `storage.blockMenu.open(block)`.
+  for its block, at the handle; activating the handle of the open block closes it again. Without `@penline/dnd` nothing opens it but `storage.blockMenu.open(block)`.
 - **The blocks it acts on.** The activated block, or the main range's run of sibling blocks when it holds the block and
   spans several (`blocksToMove`, the same rule as a drag).
 - **Items** are built when the menu opens, and again after each doc change while it is open. The menu closes when a doc
@@ -81,7 +81,7 @@ blockMenu.configure({
 
 `storage.blockMenu`: `getState()` / `subscribe(listener)` (`{ open, block, anchor, source, query, items, index }`),
 `open(block, { anchor?, source? })`, `close({ focus? })` (`focus`: back to the block's handle after a keyboard open —
-`blockHandle.focusHandle(block)` —, else the editor), `setQuery(query)`, `move(delta)`, `setIndex(i)`, `select(i?)`.
+`dnd.focusHandle(block)` —, else the editor), `setQuery(query)`, `move(delta)`, `setIndex(i)`, `select(i?)`.
 
 Helpers: `defaultBlockMenuItems`, `filterBlockMenuItems`, `runBlockMenuItem(editor, item, target, { dispatch? })`
 (`dispatch: false` answers without dispatching), `turnIntoCommand(type, data?)`, `duplicateBlocks`, `deleteBlocks`,

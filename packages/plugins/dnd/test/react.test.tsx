@@ -6,10 +6,10 @@ import { type Editor, type Path, type Selection } from '@penline/core'
 import { doc, el, sel, txt } from '@penline/core/testing'
 import { paragraph } from '@penline/paragraph'
 import { EditorContent, useEditor } from '@penline/react'
-import { blockHandle, type ActivateEvent, type BlockHandleStorage } from '../src/index'
-import { BlockHandle, type BlockHandleProps } from '../src/react'
+import { dnd, type ActivateEvent, type DndStorage } from '../src/index'
+import { DragHandle, type DragHandleProps } from '../src/react'
 
-const plugins = [paragraph, blockHandle] as const
+const plugins = [paragraph, dnd] as const
 const content = doc(el('paragraph', txt('Alpha')), el('paragraph', txt('Beta')), el('paragraph', txt('Gamma')))
 
 let errors: ReturnType<typeof vi.spyOn>
@@ -31,7 +31,7 @@ const BOXES: [Path, Box][] = [
   [[2], { left: 50, top: 60, width: 200, height: 20 }],
 ]
 
-function setup(selection?: Selection, props: Omit<BlockHandleProps, 'editor'> = {}, extra?: ReactNode) {
+function setup(selection?: Selection, props: Omit<DragHandleProps, 'editor'> = {}, extra?: ReactNode) {
   let editor!: Editor<typeof plugins>
   function Harness() {
     const e = useEditor({ plugins, content, selection })
@@ -39,7 +39,7 @@ function setup(selection?: Selection, props: Omit<BlockHandleProps, 'editor'> = 
     return (
       <>
         <EditorContent editor={e} data-testid="content" />
-        <BlockHandle editor={e} {...props} />
+        <DragHandle editor={e} {...props} />
         {extra}
       </>
     )
@@ -56,12 +56,12 @@ function setup(selection?: Selection, props: Omit<BlockHandleProps, 'editor'> = 
     const box = BOXES.find(([p]) => p[0] === point.path[0])![1]
     return { left: box.left, top: box.top + 2, bottom: box.top + 18 }
   })
-  const storage = (editor.storage as unknown as { blockHandle: BlockHandleStorage }).blockHandle
+  const storage = (editor.storage as unknown as { dnd: DndStorage }).dnd
   return {
     editor: () => editor,
     root,
     storage,
-    handle: () => document.body.querySelector('[data-penline-block-handle]') as HTMLElement | null,
+    handle: () => document.body.querySelector('[data-penline-drag-handle]') as HTMLElement | null,
     indicator: () => document.body.querySelector('[data-penline-drop-indicator]') as HTMLElement | null,
     ghost: () => document.body.querySelector('[data-penline-drag-ghost]') as HTMLElement | null,
     texts: () => editor.state.doc.children.map((b) => (b as unknown as { children: { text: string }[] }).children[0]!.text).join(','),
@@ -72,7 +72,7 @@ const pointer = (type: string, x: number, y: number) =>
     document.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }))
   })
 
-describe('BlockHandle', () => {
+describe('DragHandle', () => {
   it('shows nothing until a block is hovered, then a handle at its first line', () => {
     const t = setup()
     expect(t.handle()).toBeNull()
@@ -197,13 +197,13 @@ describe('BlockHandle', () => {
   })
 })
 
-describe('BlockHandle keyboard access', () => {
+describe('DragHandle keyboard access', () => {
   it('renders in a layer right after the editor root', () => {
     const t = setup()
     pointer('pointermove', 100, 5)
-    const layer = t.handle()!.closest('[data-penline-block-handle-layer]')!
+    const layer = t.handle()!.closest('[data-penline-drag-handle-layer]')!
     expect(layer.previousElementSibling).toBe(t.root)
-    expect(layer.querySelector('[data-penline-block-handle-status]')!.getAttribute('aria-live')).toBe('polite')
+    expect(layer.querySelector('[data-penline-drag-handle-status]')!.getAttribute('aria-live')).toBe('polite')
   })
 
   it('aria-haspopup="menu" only while an activation listener is registered', () => {
@@ -231,7 +231,7 @@ describe('BlockHandle keyboard access', () => {
       fireEvent.keyDown(h, { key: 'ArrowDown' })
     })
     expect(t.texts()).toBe('Beta,Alpha,Gamma')
-    expect(document.querySelector('[data-penline-block-handle-status]')!.textContent).toBe('Paragraph moved down')
+    expect(document.querySelector('[data-penline-drag-handle-status]')!.textContent).toBe('Paragraph moved down')
     expect(document.activeElement).toBe(t.handle())
     act(() => {
       fireEvent.keyDown(t.handle()!, { key: 'Escape' })
@@ -246,10 +246,10 @@ describe('BlockHandle keyboard access', () => {
   })
 })
 
-describe('BlockHandle focus requests (round 2)', () => {
+describe('DragHandle focus requests (round 2)', () => {
   it('the layer is display: contents', () => {
     const t = setup()
-    const layer = document.querySelector('[data-penline-block-handle-layer]') as HTMLElement
+    const layer = document.querySelector('[data-penline-drag-handle-layer]') as HTMLElement
     expect(layer.style.display).toBe('contents')
     void t
   })

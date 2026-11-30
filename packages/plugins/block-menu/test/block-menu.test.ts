@@ -17,7 +17,7 @@ import {
   type Selection,
 } from '@penline/core'
 import { atomEl, createTestEditor, doc, el, sel, txt } from '@penline/core/testing'
-import { blockHandle, type BlockHandleStorage } from '@penline/block-handle'
+import { dnd, type DndStorage } from '@penline/dnd'
 import { blockquote } from '@penline/blockquote'
 import { codeBlock } from '@penline/code-block'
 import { image } from '@penline/image'
@@ -49,7 +49,7 @@ const table = (...cells: Node[]) => el('table', el('tableRow', ...cells))
 const img = () => atomEl('image', { src: 'https://example.com/a.png' })
 const heading = definePlugin({ name: 'heading', node: { kind: 'block', content: 'inline*' }, data: z.object({ level: z.number().int().min(1).max(6).default(1) }) })
 
-const BASE = [paragraph, blockquote, codeBlock, image, ...lists, ...togglePlugins, ...tablePlugins, blockHandle] as const
+const BASE = [paragraph, blockquote, codeBlock, image, ...lists, ...togglePlugins, ...tablePlugins, dnd] as const
 
 let errors: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
@@ -97,7 +97,7 @@ const run = (e: AnyEditor, id: string, t: BlockMenuTarget) => {
 }
 const undo = (e: AnyEditor) => (e.commands as unknown as { undo(): boolean }).undo()
 const menuOf = (e: AnyEditor) => (e.storage as unknown as { blockMenu: BlockMenuStorage }).blockMenu
-const handleOf = (e: AnyEditor) => (e.storage as unknown as { blockHandle: BlockHandleStorage }).blockHandle
+const handleOf = (e: AnyEditor) => (e.storage as unknown as { dnd: DndStorage }).dnd
 const allIds = (n: DeepReadonly<Node>): string[] => (isElement(n) ? [n.id, ...(n.children ?? []).flatMap(allIds)] : [])
 
 describe('defaultBlockMenuItems', () => {
@@ -129,7 +129,7 @@ describe('defaultBlockMenuItems', () => {
   })
 
   it('needs the plugins: no quote, lists, toggle or code block without them', () => {
-    const e = createTestEditor({ plugins: [paragraph, blockHandle, blockMenu] as const, doc: doc(p('A')) }) as unknown as AnyEditor
+    const e = createTestEditor({ plugins: [paragraph, dnd, blockMenu] as const, doc: doc(p('A')) }) as unknown as AnyEditor
     expect(ids(defaultBlockMenuItems(e, target(e, [0])))).toEqual(['duplicate', 'delete'])
   })
 

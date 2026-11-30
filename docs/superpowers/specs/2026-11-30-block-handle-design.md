@@ -1,4 +1,6 @@
-# Block handle and block menu — design
+Renamed: @penline/block-handle → @penline/dnd on 2026-11-30
+
+# Drag and drop and block menu — design
 
 Status: approved in conversation 2026-11-30 (the owner chose the split and asked to build). Calls marked
 "(author's call)" were made by the author and can be corrected.
@@ -15,7 +17,7 @@ click does is up to other plugins.
 
 | Package | Does | Does not |
 |---|---|---|
-| `@penline/block-handle` | Shows a handle beside the block under the pointer or the caret; drag and drop of blocks; keyboard move up/down; an extension point fired when the handle is activated (click / Enter / Space on the focused handle), with the block it belongs to | Any menu |
+| `@penline/dnd` | Shows a handle beside the block under the pointer or the caret; drag and drop of blocks; keyboard move up/down; an extension point fired when the handle is activated (click / Enter / Space on the focused handle), with the block it belongs to | Any menu |
 | `@penline/block-menu` (optional) | Plugs into that extension point and shows a Notion-like menu: "Turn into…" (the slash-menu items that are `turn into` capable), Duplicate, Delete; items customizable (add, remove, reorder) | Dragging |
 
 Anyone can write their own plugin on the same extension point instead of block-menu (e.g. open an app
@@ -61,7 +63,7 @@ Anti-goals
 
 ## 4. Design
 
-### 4.1 `@penline/block-handle` (headless part, `src/index.ts`)
+### 4.1 `@penline/dnd` (headless part, `src/index.ts`)
 - A behaviour plugin (no node). Plugin state: `{ hover: BlockRef | null, dragging: DragState | null }`
   where `BlockRef = { id, path }` (author's call: id + path; the id survives edits).
 - Commands (multi-range rules apply where relevant):
@@ -83,14 +85,14 @@ Anti-goals
   non-atom-inline block; table rows/cells excluded, their child blocks included), `dragThreshold` (px),
   `autoScroll` (on/off, speed), `keyboard` (on/off).
 
-### 4.2 `@penline/block-handle/react`
-- `<BlockHandle editor />`: renders the handle (button, `aria-label`, focusable, `data-penline-block-handle`)
+### 4.2 `@penline/dnd/react`
+- `<DragHandle editor />`: renders the handle (button, `aria-label`, focusable, `data-penline-drag-handle`)
   positioned next to the hovered/caret block, plus the drop indicator during a drag (`data-penline-drop-indicator`),
   through a portal like the link popover. `parts` / `classNames` for handle, icon, indicator, ghost.
-- `useBlockHandle(editor)`: the hook behind it (state, handle props, indicator geometry) for custom UIs.
+- `useDragHandle(editor)`: the hook behind it (state, handle props, indicator geometry) for custom UIs.
 
 ### 4.3 `@penline/block-menu` (+ `/react`)
-- Behaviour plugin; registers on block-handle's `onActivate` and opens a menu for that block.
+- Behaviour plugin; registers on dnd's `onActivate` and opens a menu for that block.
 - Items: `{ id, title, icon?, group?, keywords?, run(editor, block) | command(block) }` (the same shape
   idea as slash items; `command` runs on one tr via the core API so a failing item changes nothing).
   `defaultBlockMenuItems(editor)`: "Turn into" group (paragraph, headings if present, quote, lists, toggle,
@@ -122,7 +124,7 @@ Anti-goals
 - How keyboard moves step into/out of containers (document it).
 - File layout inside the packages; how the indicator is drawn (absolute element vs widget decoration).
 
-## 7. Implementation notes (block-handle, as built)
+## 7. Implementation notes (dnd, as built)
 - No `selector` option: `filter(node, path, editor)` covers it.
 - `dropTargets(editor, draggedPaths)` takes the editor (its registry and options), not the state; `targetAt` also takes
   a measured `index` (`measureTargets`) so a drag does a binary search per pointer move.

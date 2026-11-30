@@ -1,7 +1,7 @@
 {
   "name": "@penline/block-menu",
   "version": "0.1.0",
-  "description": "Block menu for penline: turn into, duplicate and delete, opened from the block handle.",
+  "description": "Block menu for penline: turn into, duplicate and delete, opened from the drag handle.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -51,7 +51,7 @@
     "react-dom": "^19.0.0",
     "@penline/react": "workspace:^",
     "@penline/core": "workspace:^",
-    "@penline/block-handle": "workspace:^"
+    "@penline/dnd": "workspace:^"
   },
   "peerDependenciesMeta": {
     "react": {
@@ -65,7 +65,7 @@
     }
   },
   "devDependencies": {
-    "@penline/block-handle": "workspace:*",
+    "@penline/dnd": "workspace:*",
     "@penline/blockquote": "workspace:*",
     "@penline/code-block": "workspace:*",
     "@penline/core": "workspace:*",

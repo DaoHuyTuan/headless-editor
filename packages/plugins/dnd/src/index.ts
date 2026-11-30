@@ -1,9 +1,9 @@
 /**
- * Block handle (`@penline/block-handle`): a behaviour-only plugin (no node) that tracks the block a
+ * Drag and drop (`@penline/dnd`): a behaviour-only plugin (no node) that tracks the block a
  * handle is shown for (the one under the pointer, or the caret's), moves blocks by pointer drag and
  * by keyboard (`Mod-Shift-ArrowUp` / `Mod-Shift-ArrowDown`), and fires an extension point when the
- * handle is activated (`storage.blockHandle.onActivate`). The plugin name is `blockHandle`. The React
- * handle and drop indicator are in `@penline/block-handle/react`.
+ * handle is activated (`storage.dnd.onActivate`). The plugin name is `dnd`. The React
+ * handle and drop indicator are in `@penline/dnd/react`.
  *
  * Moves are `move_node` ops (plus the `remove_node` of a container the move empties) on one tr: one
  * undo step, ids kept, a valid result or no ops. Dragging uses pointer events, never native HTML5
@@ -51,10 +51,10 @@ type ReadDoc = DeepReadonly<Doc>
 type ReadNode = DeepReadonly<Node>
 type ReadEl = DeepReadonly<ElementNode>
 
-const NAME = 'blockHandle'
+const NAME = 'dnd'
 
-/** The attribute of the handle element (`@penline/block-handle/react` renders it). */
-export const HANDLE_ATTR = 'data-penline-block-handle'
+/** The attribute of the handle element (`@penline/dnd/react` renders it). */
+export const HANDLE_ATTR = 'data-penline-drag-handle'
 
 /** A block: its id (which survives edits) and its path in the current doc. */
 export interface BlockRef {
@@ -75,10 +75,10 @@ export interface DragState {
 }
 
 /**
- * The handle's state (`storage.blockHandle.getState()`, with `subscribe`). It lives in the plugin's
+ * The handle's state (`storage.dnd.getState()`, with `subscribe`). It lives in the plugin's
  * storage, not in the editor state: a hover change dispatches no transaction.
  */
-export interface BlockHandleState {
+export interface DndState {
   /** The block the handle is shown for; null when hidden. */
   hover: BlockRef | null
   dragging: DragState | null
@@ -114,7 +114,7 @@ export type ActivateListener = (event: ActivateEvent) => void
 /** Whether the element at `path` gets a handle (replaces `isHandleBlock`'s default rule). */
 export type BlockFilter = (node: DeepReadonly<ElementNode>, path: Path, editor: AnyEditor) => boolean
 
-export interface BlockHandleOptions {
+export interface DndOptions {
   /** Which blocks get a handle. Default null: the rule of `isHandleBlock`. Only element blocks are asked. */
   filter: BlockFilter | null
   /** How far (px) the pointer moves from the press before a drag starts. Default 4. */
@@ -132,9 +132,9 @@ export interface BlockHandleOptions {
   focusKey: string | false
 }
 
-export interface BlockHandleStorage {
+export interface DndStorage {
   /** The current state (a new object on each change). */
-  getState(): BlockHandleState
+  getState(): DndState
   /** Calls `listener` after each state change; returns its remover (for `useSyncExternalStore`). */
   subscribe(listener: () => void): () => void
   /**
@@ -221,15 +221,15 @@ function elementAt(doc: ReadDoc, path: Path): ReadEl | null {
 /** The editor's handle filter (null: the default rule); null too for an editor without this plugin. */
 function filterOf(editor: AnyEditor): BlockFilter | null {
   try {
-    return editor.getPluginOptions<BlockHandleOptions>(NAME).filter ?? null
+    return editor.getPluginOptions<DndOptions>(NAME).filter ?? null
   } catch {
     return null
   }
 }
 
-function optionsOf(editor: AnyEditor): BlockHandleOptions {
+function optionsOf(editor: AnyEditor): DndOptions {
   try {
-    return { ...DEFAULTS, ...editor.getPluginOptions<Partial<BlockHandleOptions>>(NAME) }
+    return { ...DEFAULTS, ...editor.getPluginOptions<Partial<DndOptions>>(NAME) }
   } catch {
     return DEFAULTS
   }
@@ -872,7 +872,7 @@ function caretBlock(editor: AnyEditor, state: { doc: ReadDoc; selection: EditorS
   return handleBlockAt(editor, state.doc, range.node ?? range.focus.path)
 }
 
-const DEFAULTS: BlockHandleOptions = {
+const DEFAULTS: DndOptions = {
   filter: null,
   dragThreshold: 4,
   autoScroll: true,
@@ -896,7 +896,7 @@ const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'C
 
 /** What the storage keeps besides its public methods (the plugin's hooks use it). */
 interface Internal {
-  set(partial: Partial<BlockHandleState>): void
+  set(partial: Partial<DndState>): void
   /** Notifies the subscribers with a new state object even when nothing changed (a view was mounted). */
   touch(): void
   /** Set by the plugin's own keymap during a keydown, so that keydown does not hide the handle. */
@@ -904,10 +904,10 @@ interface Internal {
   /** Calls the `onKeyboardMove` listeners. */
   announce(dir: 'up' | 'down', blocks: BlockRef[]): void
 }
-const internals = new WeakMap<BlockHandleStorage, Internal>()
-const internalOf = (storage: BlockHandleStorage | undefined) => (storage ? internals.get(storage) : undefined)
+const internals = new WeakMap<DndStorage, Internal>()
+const internalOf = (storage: DndStorage | undefined) => (storage ? internals.get(storage) : undefined)
 
-export const blockHandle = definePlugin({
+export const dnd = definePlugin({
   name: NAME,
   options: DEFAULTS,
   commands: (ctx) => ({
@@ -968,19 +968,19 @@ export const blockHandle = definePlugin({
         return true
       },
   }),
-  storage: (ctx): BlockHandleStorage => {
+  storage: (ctx): DndStorage => {
     const editor = () => ctx.editor as AnyEditor
     const activateListeners = new Set<ActivateListener>()
     const moveListeners = new Set<(p: { x: number; y: number }) => void>()
     const focusListeners = new Set<() => boolean | void>()
     const keyboardListeners = new Set<(e: KeyboardMoveEvent) => void>()
     const subscribers = new Set<() => void>()
-    let state: BlockHandleState = { hover: null, dragging: null, via: null, popup: false }
+    let state: DndState = { hover: null, dragging: null, via: null, popup: false }
     let session: { cancel(): void } | null = null
     const notify = () => {
       for (const listener of [...subscribers]) listener()
     }
-    const set = (partial: Partial<BlockHandleState>) => {
+    const set = (partial: Partial<DndState>) => {
       const next = { ...state, ...partial }
       if (
         sameRef(next.hover, state.hover) &&
@@ -1004,7 +1004,7 @@ export const blockHandle = definePlugin({
       const path = findPathById(doc, block.id)
       return path ? { id: block.id, path } : null
     }
-    const activate: BlockHandleStorage['activate'] = (block, info = {}) => {
+    const activate: DndStorage['activate'] = (block, info = {}) => {
       const ref = current(block)
       if (!ref) return
       if (activateListeners.size > 0) {
@@ -1013,7 +1013,7 @@ export const blockHandle = definePlugin({
           try {
             listener(event)
           } catch (error) {
-            console.error('@penline/block-handle: an onActivate listener threw:', error)
+            console.error('@penline/dnd: an onActivate listener threw:', error)
           }
         }
         return
@@ -1026,7 +1026,7 @@ export const blockHandle = definePlugin({
       const event: KeyboardMoveEvent = { blocks, types: blocks.map((b) => elementAt(doc, b.path)?.type ?? ''), dir }
       for (const listener of [...keyboardListeners]) listener(event)
     }
-    const storage: BlockHandleStorage = {
+    const storage: DndStorage = {
       getState: () => state,
       subscribe: (listener) => subscribe(subscribers, listener),
       onActivate: (listener) => {

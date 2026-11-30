@@ -4,15 +4,15 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Editor, type Path, type Selection } from '@penline/core'
 import { doc, el, sel, txt } from '@penline/core/testing'
-import { blockHandle, type BlockHandleStorage } from '@penline/block-handle'
-import { BlockHandle } from '@penline/block-handle/react'
+import { dnd, type DndStorage } from '@penline/dnd'
+import { DragHandle } from '@penline/dnd/react'
 import { blockquote } from '@penline/blockquote'
 import { paragraph } from '@penline/paragraph'
 import { EditorContent, useEditor } from '@penline/react'
 import { blockMenu, type BlockMenuStorage } from '../src/index'
 import { BlockMenu, type BlockMenuProps } from '../src/react'
 
-const plugins = [paragraph, blockquote, blockHandle, blockMenu] as const
+const plugins = [paragraph, blockquote, dnd, blockMenu] as const
 const content = doc(el('paragraph', txt('Alpha')), el('paragraph', txt('Beta')), el('paragraph', txt('Gamma')))
 
 let errors: ReturnType<typeof vi.spyOn>
@@ -43,7 +43,7 @@ function setup(selection?: Selection, props: Omit<BlockMenuProps, 'editor'> = {}
     return (
       <>
         <EditorContent editor={e} data-testid="content" />
-        <BlockHandle editor={e} />
+        <DragHandle editor={e} />
         <BlockMenu editor={e} {...props} />
         <button data-testid="outside">outside</button>
       </>
@@ -67,7 +67,7 @@ function setup(selection?: Selection, props: Omit<BlockMenuProps, 'editor'> = {}
     const box = BOXES.find(([p]) => p[0] === Math.min(point.path[0]!, 2))![1]
     return { left: box.left, top: box.top + 2, bottom: box.top + 18 }
   })
-  const handleStorage = (editor.storage as unknown as { blockHandle: BlockHandleStorage }).blockHandle
+  const handleStorage = (editor.storage as unknown as { dnd: DndStorage }).dnd
   const menuStorage = (editor.storage as unknown as { blockMenu: BlockMenuStorage }).blockMenu
   return {
     editor: () => editor,
@@ -76,7 +76,7 @@ function setup(selection?: Selection, props: Omit<BlockMenuProps, 'editor'> = {}
     handleStorage,
     menuStorage,
     outside: utils.getByTestId('outside'),
-    handle: () => document.body.querySelector('[data-penline-block-handle]') as HTMLElement | null,
+    handle: () => document.body.querySelector('[data-penline-drag-handle]') as HTMLElement | null,
     popup: () => document.body.querySelector('[data-penline-block-menu]') as HTMLElement | null,
     menu: () => document.body.querySelector('[role="menu"]') as HTMLElement | null,
     items: () => [...document.body.querySelectorAll('[role="menuitem"]')] as HTMLElement[],

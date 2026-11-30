@@ -42,7 +42,7 @@ item on Enter, Tab between cells) is written once in those plugins on top of the
   resizing. A table range selection is a plain text range.
 - Node selection of containers (selecting a whole list or table as one node). Only opaque nodes
   (atoms, unknown types) are node-selectable, as today.
-- Drag-and-drop of blocks and the per-block handle with an icon menu (the "row like Notion/ClickUp"
+- Drag-and-drop of blocks and the per-block drag handle with an icon menu (the "row like Notion/ClickUp"
   request). That is its own project, after this one.
 - Full ProseMirror parity: no `defining`, `code`, `whitespace`, mark `excludes`/`inclusive`, or
   attribute-based `fillBefore`.

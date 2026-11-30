@@ -368,4 +368,4 @@ Each is its own plan, executed by its own subagent in parallel, in its own workt
 
 - `@penline/blockquote`, `@penline/list` (bullet, ordered, task), `@penline/toggle`, `@penline/table` — spec §5.6; each with a playground story and e2e on Chromium + WebKit.
 - Simple plugins that do not need nesting, can start any time: italic, strikethrough, link, divider, tag, button, slash menu, combo box, multi check, chart.
-- The block handle with an icon menu (Notion/ClickUp rows): its own design first.
+- The drag handle with an icon menu (Notion/ClickUp rows): its own design first.
