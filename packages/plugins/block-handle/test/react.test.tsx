@@ -80,7 +80,7 @@ describe('BlockHandle', () => {
     const h = t.handle()!
     expect(h).not.toBeNull()
     expect(h.tagName).toBe('BUTTON')
-    expect(h.getAttribute('aria-label')).toBe('Drag to move, click for actions')
+    expect(h.getAttribute('aria-label')).toBe('Drag or open actions for paragraph')
     expect(h.style.position).toBe('fixed')
     expect(h.style.left).toBe('50px')
     expect(h.style.top).toBe('32px')
@@ -194,5 +194,54 @@ describe('BlockHandle', () => {
     pointer('pointermove', 40, 70)
     expect(t.ghost()!.textContent).toBe('moving 1')
     pointer('pointerup', 40, 70)
+  })
+})
+
+describe('BlockHandle keyboard access', () => {
+  it('renders in a layer right after the editor root', () => {
+    const t = setup()
+    pointer('pointermove', 100, 5)
+    const layer = t.handle()!.closest('[data-penline-block-handle-layer]')!
+    expect(layer.previousElementSibling).toBe(t.root)
+    expect(layer.querySelector('[data-penline-block-handle-status]')!.getAttribute('aria-live')).toBe('polite')
+  })
+
+  it('aria-haspopup="menu" only while an activation listener is registered', () => {
+    const t = setup()
+    pointer('pointermove', 100, 5)
+    expect(t.handle()!.hasAttribute('aria-haspopup')).toBe(false)
+    let off = () => {}
+    act(() => {
+      off = t.storage.onActivate(() => {})
+    })
+    expect(t.handle()!.getAttribute('aria-haspopup')).toBe('menu')
+    act(() => off())
+    expect(t.handle()!.hasAttribute('aria-haspopup')).toBe(false)
+  })
+
+  it('Alt-F10 focuses the caret block’s handle; ArrowDown moves it, announced; Escape goes back', () => {
+    const t = setup(sel([0, 0], 1))
+    act(() => t.editor().view!.focus())
+    act(() => {
+      fireEvent.keyDown(t.root, { key: 'F10', altKey: true })
+    })
+    const h = t.handle()!
+    expect(document.activeElement).toBe(h)
+    act(() => {
+      fireEvent.keyDown(h, { key: 'ArrowDown' })
+    })
+    expect(t.texts()).toBe('Beta,Alpha,Gamma')
+    expect(document.querySelector('[data-penline-block-handle-status]')!.textContent).toBe('Paragraph moved down')
+    expect(document.activeElement).toBe(t.handle())
+    act(() => {
+      fireEvent.keyDown(t.handle()!, { key: 'Escape' })
+    })
+    expect(document.activeElement).toBe(t.root)
+  })
+
+  it('takes an aria-label function of the block type', () => {
+    const t = setup(undefined, { ariaLabel: ({ type, label }) => `${type}/${label}` })
+    pointer('pointermove', 100, 5)
+    expect(t.handle()!.getAttribute('aria-label')).toBe('paragraph/paragraph')
   })
 })

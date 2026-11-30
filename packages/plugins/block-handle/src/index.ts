@@ -17,7 +17,6 @@ import {
   isElement,
   mainRange,
   nodeSelection,
-  selectionEquals,
   single,
   toRange,
   type AnyPlugin,
@@ -74,7 +73,10 @@ export interface DragState {
   target: DropTarget | null
 }
 
-/** The plugin state (`editor.getPluginState('blockHandle')`). */
+/**
+ * The handle's state (`storage.blockHandle.getState()`, with `subscribe`). It lives in the plugin's
+ * storage, not in the editor state: a hover change dispatches no transaction.
+ */
 export interface BlockHandleState {
   /** The block the handle is shown for; null when hidden. */
   hover: BlockRef | null
@@ -84,6 +86,17 @@ export interface BlockHandleState {
    * for keyboard users), `'hidden'` (typing or composing hid it, until the pointer or the caret moves), or null.
    */
   via: 'pointer' | 'caret' | 'hidden' | null
+  /** Whether an activation listener is registered (activation opens something: `aria-haspopup`). */
+  popup: boolean
+}
+
+/** A keyboard move that applied (for announcements). */
+export interface KeyboardMoveEvent {
+  /** The moved blocks, at their new paths. */
+  blocks: BlockRef[]
+  /** Their types, in order. */
+  types: string[]
+  dir: 'up' | 'down'
 }
 
 /** What an activation listener gets. */
@@ -111,22 +124,46 @@ export interface BlockHandleOptions {
   keyboard: boolean
   /** How far (px) left of the editor root the pointer still hovers a block (where the handle sits). Default 48. */
   hoverMargin: number
+  /**
+   * The key that moves the focus to the handle of the caret's block (`focusHandle`), or false.
+   * Default `'Alt-F10'` (the toolbar shortcut of the ARIA practices).
+   */
+  focusKey: string | false
 }
 
 export interface BlockHandleStorage {
+  /** The current state (a new object on each change). */
+  getState(): BlockHandleState
+  /** Calls `listener` after each state change; returns its remover (for `useSyncExternalStore`). */
+  subscribe(listener: () => void): () => void
   /**
    * Registers an activation listener (a click, Enter or Space on the handle); returns its remover.
-   * While any is registered, activation calls them instead of selecting the block. Plugins register
-   * in their `onMount` and return the remover.
+   * While any is registered, activation calls them instead of selecting the block (and `popup` is
+   * true). Plugins register in their `onMount` and return the remover.
    */
   onActivate(listener: ActivateListener): () => void
   /**
-   * Activates the handle of `block`: calls the listeners, or, when there is none, selects the block
+   * Activates the handle of `block`: calls the listeners (one that throws is reported with
+   * `console.error` and the others still run), or, when there is none, selects the block
    * (`selectBlock`) and focuses the view. `source` defaults to `'pointer'`, `anchor` to null.
    */
   activate(block: BlockRef, info?: { anchor?: DOMRect | null; source?: 'pointer' | 'keyboard' }): void
-  /** Shows the handle for `block` (as if the pointer were on it), or hides it (null). Outside history. */
+  /** Shows the handle for `block` (as if the pointer were on it), or hides it (null). */
   setHover(block: BlockRef | null): void
+  /**
+   * Shows the handle of the caret's block and asks the views (`onFocusRequest`) to focus it. False
+   * when there is no caret block or no view listening. Bound to the `focusKey` option.
+   */
+  focusHandle(): boolean
+  /** Called when `focusHandle` asks for the focus; returns its remover. The React handle listens. */
+  onFocusRequest(listener: () => void): () => void
+  /**
+   * Moves `block` one step up or down (the `moveBlockUp` / `moveBlockDown` rule for that block, not
+   * the selection), as the arrow keys on a focused handle do. False with no ops when it cannot move.
+   */
+  moveHandleBlock(block: BlockRef, dir: 'up' | 'down'): boolean
+  /** Called after each keyboard move that applied (the shortcuts, the arrows on the handle); returns its remover. */
+  onKeyboardMove(listener: (event: KeyboardMoveEvent) => void): () => void
   /**
    * Starts tracking a press on the handle of `block` (call it from the handle's `pointerdown`). Past
    * `dragThreshold` it becomes a drag: the target follows the pointer (`targetAt`), Escape cancels,
@@ -222,8 +259,21 @@ function slotKind(registry: Registry, parent: Path, index: number, node: ReadEl,
 function defaultRule(registry: Registry, node: ReadEl, kind: 'title' | 'fixed' | 'plain'): boolean {
   if (kind !== 'plain' || registry.isIsolating(node.type)) return false
   const kids = node.children ?? []
-  // A row: every child is an isolating cell.
-  return !(kids.length > 0 && kids.every((k) => isElement(k) && registry.isIsolating(k.type)))
+  return !isRow(registry, node)
+}
+
+/** A row: an element whose children are all isolating cells. */
+function isRow(registry: Registry, node: ReadEl): boolean {
+  const kids = node.children ?? []
+  return kids.length > 0 && kids.every((k) => isElement(k) && registry.isIsolating(k.type))
+}
+
+/**
+ * Whether a move may take `node` out of its parent, or remove it once emptied: a block that is not
+ * isolating (a cell) nor a row. Unknown types may move but are never removed (see `planMove`).
+ */
+function movable(registry: Registry, node: ReadNode): boolean {
+  return isElement(node) && isBlock(node, registry) && !registry.isIsolating(node.type) && !isRow(registry, node as ReadEl)
 }
 
 /** The handle rules of one editor, with its filter read once. */
@@ -231,8 +281,10 @@ interface Rules {
   editor: AnyEditor
   registry: Registry
   filter: BlockFilter | null
+  /** `isHandleWith` results by doc and path. */
+  memo: WeakMap<object, Map<string, boolean>>
 }
-const rulesOf = (editor: AnyEditor): Rules => ({ editor, registry: editor.registry, filter: filterOf(editor) })
+const rulesOf = (editor: AnyEditor): Rules => ({ editor, registry: editor.registry, filter: filterOf(editor), memo: new WeakMap() })
 
 /** Whether the parent at `parent` lets its children have handles (the doc, or a non-opaque element). */
 function childrenHandled(rules: Rules, doc: ReadDoc, parent: Path): boolean {
@@ -261,6 +313,15 @@ function childFlags(rules: Rules, doc: ReadDoc, parent: Path): { handle: boolean
 const registryMatch = (registry: Registry, doc: ReadDoc, parent: Path) => registry.contentMatch(typeAt(doc, parent)) ?? null
 
 function isHandleWith(rules: Rules, doc: ReadDoc, path: Path): boolean {
+  let byPath = rules.memo.get(doc)
+  if (!byPath) rules.memo.set(doc, (byPath = new Map()))
+  const key = path.join(",")
+  let out = byPath.get(key)
+  if (out === undefined) byPath.set(key, (out = computeHandle(rules, doc, path)))
+  return out
+}
+
+function computeHandle(rules: Rules, doc: ReadDoc, path: Path): boolean {
   const el = elementAt(doc, path)
   if (!el || !isBlock(el, rules.registry)) return false
   const parent = parentOf(path)
@@ -331,16 +392,28 @@ const allIn = (registry: Registry, set: ReadonlySet<string>, nodes: readonly Rea
   nodes.every((n) => isElement(n) && (!registry.node(n.type) || set.has(n.type)))
 
 /**
- * Whether `type` holds valid content as `next`. For repeated content (`block+`) with `changed` all of
- * its types, only emptiness is checked (O(1)): the rest of the content is taken as it is, as
- * `acceptsAt` does.
+ * Whether `type` holds valid content of `length` children once `changed` (the nodes moved in or out)
+ * are moved. For repeated content (`block+`) with `changed` all of its types, only emptiness is
+ * checked from the counts, without building the children (O(`changed`)): the rest of the content is
+ * taken as it is, as `acceptsAt` does. Otherwise `build()` gives the children and `fits` decides.
  */
-function fitsKids(registry: Registry, type: string, next: readonly ReadNode[], changed: readonly ReadNode[]): boolean {
+function fitsCount(
+  registry: Registry,
+  type: string,
+  length: number,
+  changed: readonly ReadNode[],
+  build: () => readonly ReadNode[],
+  inserting = false,
+): boolean {
   const match = registry.contentMatch(type)
   if (!match) return false
   const repeated = repeatedTypes(match)
-  if (repeated && allIn(registry, repeated, changed)) return next.length > 0 || match.validEnd
-  return fits(registry, type, next)
+  if (repeated) {
+    if (allIn(registry, repeated, changed)) return length > 0 || match.validEnd
+    // A known type the repeated content never admits cannot be inserted anywhere in it.
+    if (inserting) return false
+  }
+  return fits(registry, type, build())
 }
 
 interface MovePlan {
@@ -358,12 +431,16 @@ function planMove(rules: Rules, doc: ReadDoc, from: readonly Path[], to: DropTar
     const f = from[k]!
     if (f.length !== from[0]!.length || !samePath(parentOf(f), source) || lastOf(f) !== first + k) return null
   }
-  if (source.length > 0 && !elementAt(doc, source)) return null
+  if (source.length > 0) {
+    // Children of an opaque or unknown element are not the editor's to move.
+    const el = elementAt(doc, source)
+    if (!el || isOpaque(el, registry)) return null
+  }
   const sKids = childrenAt(doc, source)
   const count = from.length
   if (first < 0 || first + count > sKids.length) return null
   const moved = sKids.slice(first, first + count)
-  if (!moved.every((n) => isElement(n))) return null
+  if (!moved.every((n) => movable(registry, n))) return null
 
   const target = to.parent
   if (target.length > 0) {
@@ -376,28 +453,32 @@ function planMove(rules: Rules, doc: ReadDoc, from: readonly Path[], to: DropTar
   const tKids = childrenAt(doc, target)
   if (!Number.isInteger(to.index) || to.index < 0 || to.index > tKids.length) return null
 
+  const without = (kids: readonly ReadNode[]) => [...kids.slice(0, first), ...kids.slice(first + count)]
+  const insert = (kids: readonly ReadNode[], at: number) => [...kids.slice(0, at), ...moved, ...kids.slice(at)]
   if (samePath(source, target)) {
     // A no-op: the blocks would land where they are.
     if (to.index >= first && to.index <= first + count) return null
-    const rest = [...sKids.slice(0, first), ...sKids.slice(first + count)]
     const at = to.index > first ? to.index - count : to.index
-    const next = [...rest.slice(0, at), ...moved, ...rest.slice(at)]
-    return fitsKids(registry, tType, next, moved) ? { emptied: null } : null
+    return fitsCount(registry, tType, sKids.length, moved, () => insert(without(sKids), at), true) ? { emptied: null } : null
   }
-  const tNext = [...tKids.slice(0, to.index), ...moved, ...tKids.slice(to.index)]
-  if (!fitsKids(registry, tType, tNext, moved)) return null
-  const sRest = [...sKids.slice(0, first), ...sKids.slice(first + count)]
+  if (!fitsCount(registry, tType, tKids.length + count, moved, () => insert(tKids, to.index), true)) return null
   const sType = typeAt(doc, source)
-  if (sRest.length > 0 ? fitsKids(registry, sType, sRest, moved) : registry.contentMatch(sType)?.validEnd) return { emptied: null }
-  // The source container is left empty: it goes with the move when it is a handle block itself and
-  // its own parent stays valid (the only item dragged out of a nested list, the only block out of a
-  // quote). A cell or a toggle body is never removed.
-  if (sRest.length > 0 || source.length === 0 || !isHandleWith(rules, doc, source)) return null
-  const grand = parentOf(source)
+  const rest = sKids.length - count
+  if (rest > 0 ? fitsCount(registry, sType, rest, moved, () => without(sKids)) : registry.contentMatch(sType)?.validEnd)
+    return { emptied: null }
+  // The source container is left empty: it goes with the move when it is a known, movable handle
+  // block itself and its own parent stays valid (the only item dragged out of a nested list, the only
+  // block out of a quote). A cell, a row, a toggle body or an unknown element is never removed.
+  if (rest > 0 || source.length === 0) return null
   const sNode = elementAt(doc, source)!
-  const gKids = samePath(grand, target) ? tNext : childrenAt(doc, grand)
-  const gNext = gKids.filter((k) => k !== sNode)
-  return fitsKids(registry, typeAt(doc, grand), gNext, [sNode]) ? { emptied: source } : null
+  if (!registry.node(sNode.type) || !movable(registry, sNode) || !isHandleWith(rules, doc, source)) return null
+  const grand = parentOf(source)
+  const sameGrand = samePath(grand, target)
+  const gKids = childrenAt(doc, grand)
+  const gLength = gKids.length - 1 + (sameGrand ? count : 0)
+  const changed = sameGrand ? [sNode, ...moved] : [sNode]
+  const build = () => (sameGrand ? insert(tKids, to.index) : gKids).filter((k) => k !== sNode)
+  return fitsCount(registry, typeAt(doc, grand), gLength, changed, build, sameGrand) ? { emptied: source } : null
 }
 
 /**
@@ -454,13 +535,12 @@ const mapPath = (path: Path | null, op: Parameters<typeof transformPath>[1]): Pa
 /** Moves `from` to `to` on `tr` per `plan`; the selection follows (see `moveBlock`). */
 function applyMove(tr: Transaction, from: readonly Path[], to: DropTarget, plan: MovePlan): void {
   const doc = tr.doc
+  // Decided on the main range: when it is inside the moved blocks, every range is kept as the ops map it.
   const sel = tr.selection
+  const main = sel && mainRange(sel)
   const inside =
-    !!sel &&
-    sel.ranges.every((r) => {
-      const points = r.node ? [r.node] : [r.anchor.path, r.focus.path]
-      return points.every((p) => from.some((f) => withinOrSame(f, p)))
-    })
+    !!main &&
+    (main.node ? [main.node] : [main.anchor.path, main.focus.path]).every((p) => from.some((f) => withinOrSame(f, p)))
   const tKids = childrenAt(doc, to.parent)
   let anchor: Path | null = to.index < tKids.length ? [...to.parent, to.index] : null
   let target: Path | null = to.parent
@@ -553,6 +633,9 @@ function keyboardTarget(rules: Rules, doc: ReadDoc, run: Path[], dir: -1 | 1): D
     for (let j = last + 2; j <= len; j++) if (ok({ parent, index: j })) return { parent, index: j }
   }
   for (let p = parent; p.length > 0; p = parentOf(p)) {
+    // Never out of an isolating ancestor (a table cell).
+    const el = elementAt(doc, p)
+    if (!el || rules.registry.isIsolating(el.type)) return null
     const t = { parent: parentOf(p), index: lastOf(p) + (dir > 0 ? 1 : 0) }
     if (ok(t)) return t
   }
@@ -560,10 +643,10 @@ function keyboardTarget(rules: Rules, doc: ReadDoc, run: Path[], dir: -1 | 1): D
 }
 
 const moveCommand =
-  (dir: -1 | 1, editor: () => AnyEditor): Command =>
+  (dir: -1 | 1, editor: () => AnyEditor, at?: Path): Command =>
   ({ tr }) => {
     const rules = rulesOf(editor())
-    const run = selectedRun(rules, tr.doc, tr)
+    const run = at ? (elementAt(tr.doc, at) ? [[...at]] : null) : selectedRun(rules, tr.doc, tr)
     if (!run) return false
     const target = keyboardTarget(rules, tr.doc, run, dir)
     const plan = target && planMove(rules, tr.doc, run, target)
@@ -582,21 +665,62 @@ function rectOf(el: Element | null): DOMRect | null {
 
 const domAt = (view: EditorView, path: Path): HTMLElement | null => view.renderer.elementAt(path)
 
-/** The indicator line of `target` (viewport coordinates): the middle of the gap before child `index`, or the bottom of the last child. Null when not laid out. */
-export function targetLine(view: EditorView, target: DropTarget): IndicatorLine | null {
-  const doc = view.editor.state.doc
+type RectAt = (path: Path) => DOMRect | null
+
+function lineWith(doc: ReadDoc, target: DropTarget, rect: RectAt): IndicatorLine | null {
   if (target.parent.length > 0 && !elementAt(doc, target.parent)) return null
   const kids = childrenAt(doc, target.parent)
   const { parent, index } = target
   if (index < kids.length) {
-    const r = rectOf(domAt(view, [...parent, index]))
+    const r = rect([...parent, index])
     if (!r) return null
-    const prev = index > 0 ? rectOf(domAt(view, [...parent, index - 1])) : null
+    const prev = index > 0 ? rect([...parent, index - 1]) : null
     return { left: r.left, top: prev ? (prev.bottom + r.top) / 2 : r.top, width: r.width }
   }
   if (index === 0) return null
-  const prev = rectOf(domAt(view, [...parent, index - 1]))
+  const prev = rect([...parent, index - 1])
   return prev ? { left: prev.left, top: prev.bottom, width: prev.width } : null
+}
+
+/** The indicator line of `target` (viewport coordinates): the middle of the gap before child `index`, or the bottom of the last child. Null when not laid out. */
+export function targetLine(view: EditorView, target: DropTarget): IndicatorLine | null {
+  return lineWith(view.editor.state.doc, target, (p) => rectOf(domAt(view, p)))
+}
+
+/** The root's content origin in the viewport: its rect minus its own scroll, so positions measured against it survive scrolling. */
+function rootOrigin(view: EditorView): { left: number; top: number } {
+  const r = view.root.getBoundingClientRect()
+  return { left: r.left - view.root.scrollLeft, top: r.top - view.root.scrollTop }
+}
+
+/**
+ * The measured lines of some targets (`measureTargets`), relative to the root's content and sorted by
+ * their top, so `targetAt` finds the nearest by binary search. Page scrolling and scrolling the root
+ * keep it valid; measure again after a resize or a doc change.
+ */
+export interface TargetIndex {
+  readonly lines: readonly { target: DropTarget; left: number; top: number; width: number }[]
+}
+
+/** Measures `targets` once (each child rect read once) for `targetAt`. Targets not laid out are left out. */
+export function measureTargets(view: EditorView, targets: readonly DropTarget[]): TargetIndex {
+  const doc = view.editor.state.doc
+  const origin = rootOrigin(view)
+  const cache = new Map<string, DOMRect | null>()
+  const rect: RectAt = (path) => {
+    const key = path.join(',')
+    let r = cache.get(key)
+    if (r === undefined) cache.set(key, (r = rectOf(domAt(view, path))))
+    return r
+  }
+  const lines: { target: DropTarget; left: number; top: number; width: number }[] = []
+  for (const target of targets) {
+    const line = lineWith(doc, target, rect)
+    if (line) lines.push({ target, left: line.left - origin.left, top: line.top - origin.top, width: line.width })
+  }
+  // A stable sort: lines at one height stay in document order.
+  lines.sort((a, b) => a.top - b.top)
+  return { lines }
 }
 
 /** Lines within this distance (px) of the nearest one are one boundary, told apart by depth. */
@@ -608,42 +732,111 @@ const SAME_LINE = 10
  * after the outer item…), the one whose left edge is closest to `x + grabOffsetX` (the grabbed
  * block's left edge as the pointer moved it), so moving right nests and moving left un-nests. Null
  * when no target is laid out, or the pointer is more than `margin` (default: the `hoverMargin`
- * option) outside the root. `targets` defaults to `dropTargets(view.editor, dragged)`.
+ * option) outside the root. `index` (from `measureTargets`) makes it O(log n); without it the
+ * targets (`targets`, default `dropTargets(view.editor, dragged)`) are measured for this call.
  */
 export function targetAt(
   view: EditorView,
   x: number,
   y: number,
   dragged: readonly Path[],
-  opts: { targets?: readonly DropTarget[]; grabOffsetX?: number; margin?: number } = {},
+  opts: { targets?: readonly DropTarget[]; index?: TargetIndex; grabOffsetX?: number; margin?: number } = {},
 ): { target: DropTarget; line: IndicatorLine } | null {
   const editor = view.editor as AnyEditor
   const margin = opts.margin ?? optionsOf(editor).hoverMargin
   const root = view.root.getBoundingClientRect()
   if (x < root.left - margin || x > root.right + margin || y < root.top - margin || y > root.bottom + margin) return null
-  const targets = opts.targets ?? dropTargets(editor, dragged)
-  const lines: { target: DropTarget; line: IndicatorLine }[] = []
-  for (const target of targets) {
-    const line = targetLine(view, target)
-    if (line) lines.push({ target, line })
-  }
+  const { lines } = opts.index ?? measureTargets(view, opts.targets ?? dropTargets(editor, dragged))
   if (lines.length === 0) return null
-  let best = lines[0]!
-  for (const l of lines) if (Math.abs(l.line.top - y) < Math.abs(best.line.top - y)) best = l
-  const effX = x + (opts.grabOffsetX ?? 0)
-  let pick = best
-  for (const l of lines) {
-    if (Math.abs(l.line.top - best.line.top) > SAME_LINE) continue
-    if (Math.abs(l.line.left - effX) < Math.abs(pick.line.left - effX)) pick = l
+  const origin = rootOrigin(view)
+  const ry = y - origin.top
+  // The first line at or below the pointer; the nearest is it or the one before (the earlier on a tie).
+  let lo = 0
+  let hi = lines.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (lines[mid]!.top < ry) lo = mid + 1
+    else hi = mid
   }
-  return pick
+  let best = lo
+  if (lo === lines.length || (lo > 0 && Math.abs(lines[lo - 1]!.top - ry) <= Math.abs(lines[lo]!.top - ry))) best = lo - 1
+  const top = lines[best]!.top
+  let from = best
+  while (from > 0 && Math.abs(lines[from - 1]!.top - top) <= SAME_LINE) from--
+  let to = best
+  while (to < lines.length - 1 && Math.abs(lines[to + 1]!.top - top) <= SAME_LINE) to++
+  const effX = x + (opts.grabOffsetX ?? 0) - origin.left
+  let pick = from
+  for (let i = from + 1; i <= to; i++) {
+    if (Math.abs(lines[i]!.left - effX) < Math.abs(lines[pick]!.left - effX)) pick = i
+  }
+  const l = lines[pick]!
+  return { target: l.target, line: { left: l.left + origin.left, top: l.top + origin.top, width: l.width } }
+}
+
+/** Above this many children, `blockAtCoords` binary-searches a level instead of scanning it. */
+const SCAN_LIMIT = 16
+
+/**
+ * The child of `path` under (`x`, `y`): the one whose rect holds the point, else the first whose rect
+ * holds `y` (`byX` false: the left margin, the gutter beside a block). Children are searched by y
+ * (binary search on long levels: they are stacked), then by x among those sharing the line (cells).
+ */
+function childAtCoords(
+  view: EditorView,
+  kids: readonly ReadNode[],
+  path: Path,
+  x: number,
+  y: number,
+): { index: number; byX: boolean } | null {
+  const rect = (i: number) => (isElement(kids[i]!) ? rectOf(domAt(view, [...path, i])) : null)
+  const holdsY = (r: DOMRect | null) => !!r && y >= r.top && y < r.bottom
+  let start = 0
+  let end = kids.length
+  if (kids.length > SCAN_LIMIT) {
+    let lo = 0
+    let hi = kids.length - 1
+    let found = -1
+    let blind = false
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      const r = rect(mid)
+      if (!r) {
+        // A child not laid out (hidden): scan the level instead.
+        blind = true
+        break
+      }
+      if (y < r.top) hi = mid - 1
+      else if (y >= r.bottom) lo = mid + 1
+      else {
+        found = mid
+        break
+      }
+    }
+    if (!blind) {
+      if (found < 0) return null
+      start = found
+      end = found + 1
+      while (start > 0 && holdsY(rect(start - 1))) start--
+      while (end < kids.length && holdsY(rect(end))) end++
+    }
+  }
+  let vertical = -1
+  for (let i = start; i < end; i++) {
+    const r = rect(i)
+    if (!r || !holdsY(r)) continue
+    if (x >= r.left && x <= r.right) return { index: i, byX: true }
+    if (vertical < 0) vertical = i
+  }
+  return vertical < 0 ? null : { index: vertical, byX: false }
 }
 
 /**
- * The innermost handle block at (`x`, `y`): descends from the doc into the child whose rect holds
- * the point (or, when none does horizontally, the first that holds `y`: the left margin, the gaps
- * beside a block), keeping the deepest handle block on the way. Null outside the root (it extends
- * `hoverMargin` px to the left) or between blocks.
+ * The handle block at (`x`, `y`): descends from the doc into the child whose rect holds the point,
+ * keeping the deepest handle block on the way. When no child holds it horizontally (the left margin,
+ * the gutter beside a table or a list), the child holding `y` is taken and the descent stops there:
+ * the gutter beside a table gives the table, beside a list the list, while a pointer over a nested
+ * item gives that item. Null outside the root (it extends `hoverMargin` px to the left) or between blocks.
  */
 export function blockAtCoords(view: EditorView, x: number, y: number): BlockRef | null {
   const editor = view.editor as AnyEditor
@@ -659,23 +852,11 @@ export function blockAtCoords(view: EditorView, x: number, y: number): BlockRef 
       const el = elementAt(doc, path)!
       if (isOpaque(el, rules.registry) || rules.registry.isTextblock(el.type)) break
     }
-    const kids = childrenAt(doc, path)
-    let hit = -1
-    let vertical = -1
-    for (let i = 0; i < kids.length; i++) {
-      if (!isElement(kids[i]!)) continue
-      const r = rectOf(domAt(view, [...path, i]))
-      if (!r || y < r.top || y >= r.bottom) continue
-      if (x >= r.left && x <= r.right) {
-        hit = i
-        break
-      }
-      if (vertical < 0) vertical = i
-    }
-    const i = hit >= 0 ? hit : vertical
-    if (i < 0) break
-    path = [...path, i]
+    const hit = childAtCoords(view, childrenAt(doc, path), path, x, y)
+    if (!hit) break
+    path = [...path, hit.index]
     if (isHandleWith(rules, doc, path)) found = { id: (elementAt(doc, path) as ReadEl).id, path }
+    if (!hit.byX) break
   }
   return found
 }
@@ -685,6 +866,13 @@ export function blockAtCoords(view: EditorView, x: number, y: number): BlockRef 
 const sameRef = (a: BlockRef | null, b: BlockRef | null) => a === b || (!!a && !!b && a.id === b.id && samePath(a.path, b.path))
 const sameTarget = (a: DropTarget | null, b: DropTarget | null) =>
   a === b || (!!a && !!b && a.index === b.index && samePath(a.parent, b.parent))
+const sameDrag = (a: DragState | null, b: DragState | null) =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    sameTarget(a.target, b.target) &&
+    a.blocks.length === b.blocks.length &&
+    a.blocks.every((x, i) => sameRef(x, b.blocks[i]!)))
 
 /** `ref` mapped through `tr`'s ops (looked up by id when the path no longer holds it); null when it is gone. */
 function mapRef(ref: BlockRef, tr: Transaction): BlockRef | null {
@@ -704,25 +892,40 @@ function caretBlock(editor: AnyEditor, state: { doc: ReadDoc; selection: EditorS
   return handleBlockAt(editor, state.doc, range.node ?? range.focus.path)
 }
 
-function dispatchMeta(editor: AnyEditor, meta: Partial<BlockHandleState>): void {
-  const tr = editor.createTransaction()
-  tr.meta.origin = 'plugin'
-  tr.meta.addToHistory = false
-  tr.setMeta(NAME, meta)
-  editor.dispatch(tr)
+const DEFAULTS: BlockHandleOptions = {
+  filter: null,
+  dragThreshold: 4,
+  autoScroll: true,
+  keyboard: true,
+  hoverMargin: 48,
+  focusKey: 'Alt-F10',
 }
 
-const DEFAULTS: BlockHandleOptions = { filter: null, dragThreshold: 4, autoScroll: true, keyboard: true, hoverMargin: 48 }
-
-/** The nearest scrollable ancestor of `el` (its document's scrolling element when none). */
-function scrollParent(el: HTMLElement): HTMLElement {
+/** The nearest scrollable element at or above `el` (the root itself may scroll); the document's scrolling element when none. */
+export function scrollParent(el: HTMLElement): HTMLElement {
   const doc = el.ownerDocument
-  for (let cur = el.parentElement; cur && cur !== doc.body; cur = cur.parentElement) {
+  for (let cur: HTMLElement | null = el; cur && cur !== doc.body && cur !== doc.documentElement; cur = cur.parentElement) {
     const style = doc.defaultView?.getComputedStyle(cur)
     if (style && /(auto|scroll)/.test(style.overflowY) && cur.scrollHeight > cur.clientHeight) return cur
   }
   return (doc.scrollingElement as HTMLElement | null) ?? doc.documentElement
 }
+
+/** Keys that never hide the handle on their own. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Fn', 'OS', 'Hyper', 'Super'])
+
+/** What the storage keeps besides its public methods (the plugin's hooks use it). */
+interface Internal {
+  set(partial: Partial<BlockHandleState>): void
+  /** Notifies the subscribers with a new state object even when nothing changed (a view was mounted). */
+  touch(): void
+  /** Set by the plugin's own keymap during a keydown, so that keydown does not hide the handle. */
+  ownKey: boolean
+  /** Calls the `onKeyboardMove` listeners. */
+  announce(dir: 'up' | 'down', blocks: BlockRef[]): void
+}
+const internals = new WeakMap<BlockHandleStorage, Internal>()
+const internalOf = (storage: BlockHandleStorage | undefined) => (storage ? internals.get(storage) : undefined)
 
 export const blockHandle = definePlugin({
   name: NAME,
@@ -732,9 +935,9 @@ export const blockHandle = definePlugin({
      * Moves the blocks at `from` (one path, or contiguous siblings in order) before child
      * `to.index` of `to.parent`, as `move_node` ops on the tr (one undo step; the blocks keep their
      * ids). A source container the move empties is removed in the same tr (see `canMoveBlocks`).
-     * False, with no ops, when `canMoveBlocks` says no. The selection follows the blocks when it was
-     * inside them; otherwise it becomes a caret at the start of the first moved block (a node
-     * selection for an opaque one).
+     * False, with no ops, when `canMoveBlocks` says no. The selection follows the blocks when its main
+     * range was inside them (every range is mapped); otherwise it becomes a caret at the start of the
+     * first moved block (a node selection for an opaque one).
      */
     moveBlock:
       (from: Path | readonly Path[], to: DropTarget): Command =>
@@ -749,11 +952,12 @@ export const blockHandle = definePlugin({
      * Moves the block(s) of the main range (acts on the main range on purpose: one run of sibling
      * blocks) up: before the previous sibling when valid, else the nearest earlier valid slot at
      * their level, else out of their parent (before it, then before each ancestor in turn). Never
-     * steps into a container. False, with no ops, when there is nowhere to go.
+     * steps into a container, never out of an isolating one (a table cell). False, with no ops, when
+     * there is nowhere to go. With `at`, moves the block at that path instead of the selection's.
      */
-    moveBlockUp: (): Command => moveCommand(-1, () => ctx.editor as AnyEditor),
+    moveBlockUp: (at?: Path): Command => moveCommand(-1, () => ctx.editor as AnyEditor, at),
     /** `moveBlockUp` downwards: after the next sibling, else later at their level, else after their parent, then each ancestor. */
-    moveBlockDown: (): Command => moveCommand(1, () => ctx.editor as AnyEditor),
+    moveBlockDown: (at?: Path): Command => moveCommand(1, () => ctx.editor as AnyEditor, at),
     /**
      * Selects the block at `path`: a node selection for an opaque block, else a text range from the
      * start of its first editable text to the end of its last. False when it has none.
@@ -788,7 +992,32 @@ export const blockHandle = definePlugin({
     const editor = () => ctx.editor as AnyEditor
     const activateListeners = new Set<ActivateListener>()
     const moveListeners = new Set<(p: { x: number; y: number }) => void>()
+    const focusListeners = new Set<() => void>()
+    const keyboardListeners = new Set<(e: KeyboardMoveEvent) => void>()
+    const subscribers = new Set<() => void>()
+    let state: BlockHandleState = { hover: null, dragging: null, via: null, popup: false }
     let session: { cancel(): void } | null = null
+    const notify = () => {
+      for (const listener of [...subscribers]) listener()
+    }
+    const set = (partial: Partial<BlockHandleState>) => {
+      const next = { ...state, ...partial }
+      if (
+        sameRef(next.hover, state.hover) &&
+        sameDrag(next.dragging, state.dragging) &&
+        next.via === state.via &&
+        next.popup === state.popup
+      )
+        return
+      state = next
+      notify()
+    }
+    const subscribe = <T>(listeners: Set<T>, listener: T) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    }
     const current = (block: BlockRef): BlockRef | null => {
       const doc = editor().state.doc
       if (elementAt(doc, block.path)?.id === block.id) return block
@@ -800,37 +1029,62 @@ export const blockHandle = definePlugin({
       if (!ref) return
       if (activateListeners.size > 0) {
         const event: ActivateEvent = { editor: editor(), block: ref, anchor: info.anchor ?? null, source: info.source ?? 'pointer' }
-        for (const listener of [...activateListeners]) listener(event)
+        for (const listener of [...activateListeners]) {
+          try {
+            listener(event)
+          } catch (error) {
+            console.error('@penline/block-handle: an onActivate listener threw:', error)
+          }
+        }
         return
       }
       editor().view?.focus()
       ctx.commands.selectBlock(ref.path)
     }
-    const getState = () => editor().getPluginState<BlockHandleState>(NAME)
-    return {
+    const announce = (dir: 'up' | 'down', blocks: BlockRef[]) => {
+      const doc = editor().state.doc
+      const event: KeyboardMoveEvent = { blocks, types: blocks.map((b) => elementAt(doc, b.path)?.type ?? ''), dir }
+      for (const listener of [...keyboardListeners]) listener(event)
+    }
+    const storage: BlockHandleStorage = {
+      getState: () => state,
+      subscribe: (listener) => subscribe(subscribers, listener),
       onActivate: (listener) => {
         activateListeners.add(listener)
+        set({ popup: true })
         return () => {
           activateListeners.delete(listener)
+          set({ popup: activateListeners.size > 0 })
         }
       },
       activate,
-      setHover: (block) => {
-        const s = getState()
-        const via = block ? 'pointer' : null
-        if (sameRef(s.hover, block) && s.via === via) return
-        dispatchMeta(editor(), { hover: block, via })
+      setHover: (block) => set({ hover: block, via: block ? 'pointer' : null }),
+      focusHandle: () => {
+        const ed = editor()
+        const block = caretBlock(ed, ed.state)
+        if (!block || focusListeners.size === 0) return false
+        set({ hover: block, via: 'caret' })
+        for (const listener of [...focusListeners]) listener()
+        return true
       },
+      onFocusRequest: (listener) => subscribe(focusListeners, listener),
+      moveHandleBlock: (block, dir) => {
+        const ref = current(block)
+        if (!ref) return false
+        const ids = [ref.id]
+        const ok = dir === 'up' ? ctx.commands.moveBlockUp(ref.path) : ctx.commands.moveBlockDown(ref.path)
+        if (!ok) return false
+        const doc = editor().state.doc
+        announce(dir, ids.map((id) => ({ id, path: findPathById(doc, id)! })))
+        return true
+      },
+      onKeyboardMove: (listener) => subscribe(keyboardListeners, listener),
       cancelDrag: () => session?.cancel(),
-      onDragMove: (listener) => {
-        moveListeners.add(listener)
-        return () => {
-          moveListeners.delete(listener)
-        }
-      },
+      onDragMove: (listener) => subscribe(moveListeners, listener),
       beginPointer: (block, event, info = {}) => {
         const view = editor().view
-        if (!view) return
+        // No drag while an IME composes: the composition owns the DOM.
+        if (!view || view.composing) return
         session?.cancel()
         const options = optionsOf(editor())
         const doc = view.root.ownerDocument
@@ -840,8 +1094,9 @@ export const blockHandle = definePlugin({
         let started = false
         let dragged: Path[] = []
         let ids: string[] = []
-        let targets: DropTarget[] = []
+        let index: TargetIndex = { lines: [] }
         let builtFor: ReadDoc | null = null
+        let measured = false
         let grabOffsetX = 0
         let frame = 0
         const capture = event.target as Element | null
@@ -852,23 +1107,27 @@ export const blockHandle = definePlugin({
             // Not an active pointer (synthetic events): the document listeners still see it.
           }
         }
+        const blocks = () => dragged.map((p, i) => ({ id: ids[i]!, path: p }))
+        // The targets are computed per doc and measured once per doc and layout: a resize measures again.
         const rebuild = (): boolean => {
           const d = editor().state.doc
-          if (builtFor === d) return true
-          const paths = ids.map((id) => findPathById(d, id))
-          if (paths.some((p) => !p)) return false
-          dragged = paths as Path[]
-          targets = dropTargets(editor(), dragged)
-          builtFor = d
+          if (builtFor !== d) {
+            const paths = ids.map((id) => findPathById(d, id))
+            if (paths.some((p) => !p)) return false
+            dragged = paths as Path[]
+            index = measureTargets(view, dropTargets(editor(), dragged))
+            builtFor = d
+            measured = true
+          } else if (!measured) {
+            index = measureTargets(view, dropTargets(editor(), dragged))
+            measured = true
+          }
           return true
         }
         const update = () => {
           if (!rebuild()) return cancel()
-          const hit = targetAt(view, last.x, last.y, dragged, { targets, grabOffsetX })
-          const s = getState()
-          const target = hit?.target ?? null
-          if (s.dragging && sameTarget(s.dragging.target, target)) return
-          dispatchMeta(editor(), { dragging: { blocks: dragged.map((p, i) => ({ id: ids[i]!, path: p })), target } })
+          const hit = targetAt(view, last.x, last.y, dragged, { index, grabOffsetX })
+          set({ dragging: { blocks: blocks(), target: hit?.target ?? null } })
         }
         const scroll = () => {
           frame = 0
@@ -884,6 +1143,8 @@ export const blockHandle = definePlugin({
           const before = scroller.scrollTop
           if (isDoc) win?.scrollBy(0, delta)
           else scroller.scrollTop += delta
+          // A scroller between the root and the page moves the blocks against the root: measure again.
+          if (scroller !== view.root && !isDoc) measured = false
           if (scroller.scrollTop !== before) update()
           if (win?.requestAnimationFrame) frame = win.requestAnimationFrame(scroll)
         }
@@ -893,18 +1154,18 @@ export const blockHandle = definePlugin({
           dragged = blocksToMove(editor(), ref)
           const d = editor().state.doc
           ids = dragged.map((p) => (elementAt(d, p) as ReadEl).id)
-          targets = dropTargets(editor(), dragged)
-          builtFor = d
+          builtFor = null
           const r = domAt(view, dragged[0]!)?.getBoundingClientRect()
           grabOffsetX = r ? r.left - start.x : 0
-          dispatchMeta(editor(), {
-            hover: ref,
-            via: 'pointer',
-            dragging: { blocks: dragged.map((p, i) => ({ id: ids[i]!, path: p })), target: null },
-          })
+          set({ hover: ref, via: 'pointer', dragging: { blocks: blocks(), target: null } })
           return true
         }
+        const samePointer = (e: Event) => {
+          const id = (e as PointerEvent).pointerId
+          return event.pointerId === undefined || id === undefined || id === event.pointerId
+        }
         const onMove = (e: Event) => {
+          if (!samePointer(e)) return
           const m = e as MouseEvent
           last = { x: m.clientX, y: m.clientY }
           if (!started) {
@@ -916,12 +1177,16 @@ export const blockHandle = definePlugin({
           if (!frame) scroll()
           for (const listener of [...moveListeners]) listener(last)
         }
+        const onResize = () => {
+          measured = false
+        }
         const end = () => {
           doc.removeEventListener('pointermove', onMove, true)
           doc.removeEventListener('pointerup', onUp, true)
           doc.removeEventListener('pointercancel', onCancel, true)
           doc.removeEventListener('keydown', onKey, true)
           win?.removeEventListener('blur', onCancel)
+          win?.removeEventListener('resize', onResize)
           if (frame) win?.cancelAnimationFrame?.(frame)
           frame = 0
           if (capture && event.pointerId !== undefined && typeof capture.releasePointerCapture === 'function') {
@@ -935,9 +1200,11 @@ export const blockHandle = definePlugin({
         }
         const cancel = () => {
           end()
-          if (started && getState().dragging) dispatchMeta(editor(), { dragging: null })
+          if (started) set({ dragging: null })
         }
         const onUp = (e: Event) => {
+          // Another pointer, or another button than the one that pressed the handle.
+          if (!samePointer(e) || ((e as MouseEvent).button ?? 0) !== 0) return
           const m = e as MouseEvent
           if (!started) {
             end()
@@ -946,10 +1213,10 @@ export const blockHandle = definePlugin({
           }
           last = { x: m.clientX, y: m.clientY }
           update()
-          const target = getState().dragging?.target ?? null
+          const target = state.dragging?.target ?? null
           const from = dragged
           end()
-          if (getState().dragging) dispatchMeta(editor(), { dragging: null })
+          set({ dragging: null })
           if (!target) return
           view.focus()
           ctx.commands.moveBlock(from, target)
@@ -966,85 +1233,126 @@ export const blockHandle = definePlugin({
         doc.addEventListener('pointercancel', onCancel, true)
         doc.addEventListener('keydown', onKey, true)
         win?.addEventListener('blur', onCancel)
+        win?.addEventListener('resize', onResize)
         session = { cancel }
       },
     }
+    internals.set(storage, {
+      set,
+      touch: () => {
+        state = { ...state }
+        notify()
+      },
+      ownKey: false,
+      announce,
+    })
+    return storage
   },
-  state: {
-    init: (): BlockHandleState => ({ hover: null, dragging: null, via: null }),
-    apply: (tr, prev, ctx): BlockHandleState => {
-      let next = prev
-      if (tr.docChanged) {
-        const hover = next.hover && mapRef(next.hover, tr)
-        let dragging = next.dragging
-        if (dragging) {
-          const blocks = dragging.blocks.map((b) => mapRef(b, tr))
-          dragging = blocks.every((b) => b) ? { blocks: blocks as BlockRef[], target: null } : null
-        }
-        if (!sameRef(hover, next.hover) || dragging !== next.dragging) next = { ...next, hover, dragging }
-      }
-      const meta = tr.meta[NAME] as Partial<BlockHandleState> | undefined
-      if (meta) return { ...next, ...meta }
-      if (next.dragging) return next
-      const origin = tr.meta.origin
+  keymap: (ctx): Record<string, () => boolean> => {
+    const own = (fn: () => boolean) => () => {
+      const internal = internalOf(ctx.storage)
+      if (internal) internal.ownKey = true
+      return fn()
+    }
+    const move = (dir: 'up' | 'down') => () => {
       const editor = ctx.editor as AnyEditor
-      if (tr.docChanged && (origin === 'input' || origin === 'paste')) {
-        return next.hover === null && next.via === 'hidden' ? next : { ...next, hover: null, via: 'hidden' }
-      }
-      if ((next.via === 'caret' || next.via === 'hidden') && !selectionEquals(tr.selection, tr.before.selection)) {
-        const hover = caretBlock(editor, tr)
-        return sameRef(hover, next.hover) && next.via === 'caret' ? next : { ...next, hover, via: 'caret' }
-      }
-      return next
-    },
+      const ok = dir === 'up' ? ctx.commands.moveBlockUp() : ctx.commands.moveBlockDown()
+      if (!ok) return false
+      const run = selectedRun(rulesOf(editor), editor.state.doc, editor.state) ?? []
+      const doc = editor.state.doc
+      const blocks = run.map((p) => ({ id: (elementAt(doc, p) as ReadEl).id, path: p }))
+      internalOf(ctx.storage)?.announce(dir, blocks)
+      return true
+    }
+    const keys: Record<string, () => boolean> = {}
+    if (ctx.options.keyboard) {
+      keys['Mod-Shift-ArrowUp'] = own(move('up'))
+      keys['Mod-Shift-ArrowDown'] = own(move('down'))
+    }
+    if (ctx.options.focusKey) keys[ctx.options.focusKey] = own(() => ctx.storage?.focusHandle() ?? false)
+    return keys
   },
-  keymap: (ctx): Record<string, () => boolean> =>
-    ctx.options.keyboard
-      ? {
-          'Mod-Shift-ArrowUp': () => ctx.commands.moveBlockUp(),
-          'Mod-Shift-ArrowDown': () => ctx.commands.moveBlockDown(),
-        }
-      : {},
   onMount: (ctx, view) => {
     const editor = ctx.editor as AnyEditor
     const doc = view.root.ownerDocument
+    const internal = internalOf(ctx.storage)!
     const onPointerMove = (e: Event) => {
-      const s = ctx.getState()
+      const s = ctx.storage!.getState()
       if (s.dragging || view.composing) return
+      // On the handle itself (which may sit over another block, e.g. a cell's neighbour): keep its block.
+      const target = e.target as Element | null
+      if (target && typeof target.closest === 'function' && target.closest(`[${HANDLE_ATTR}]`)) return
       const m = e as MouseEvent
       const block = blockAtCoords(view, m.clientX, m.clientY)
-      if (block) {
-        if (!sameRef(block, s.hover) || s.via !== 'pointer') dispatchMeta(editor, { hover: block, via: 'pointer' })
-        return
-      }
+      if (block) return internal.set({ hover: block, via: 'pointer' })
       if (s.via !== 'pointer') return
       const focused = view.root.contains(doc.activeElement)
-      dispatchMeta(editor, focused ? { hover: caretBlock(editor, editor.state), via: 'caret' } : { hover: null, via: null })
+      internal.set(focused ? { hover: caretBlock(editor, editor.state), via: 'caret' } : { hover: null, via: null })
     }
-    const onCompositionStart = () => {
-      const s = ctx.getState()
-      if (s.hover !== null || s.via !== 'hidden') dispatchMeta(editor, { hover: null, via: 'hidden' })
+    const hide = () => internal.set({ hover: null, via: 'hidden' })
+    // Typing hides the handle, keymap commands too (Enter, Backspace, Tab…), but not this plugin's keys.
+    const onKeyDown = (e: Event) => {
+      const own = internal.ownKey
+      internal.ownKey = false
+      const key = (e as KeyboardEvent).key
+      if (own || MODIFIER_KEYS.has(key) || ctx.storage!.getState().dragging) return
+      hide()
     }
     doc.addEventListener('pointermove', onPointerMove)
-    view.root.addEventListener('compositionstart', onCompositionStart)
+    // Registered after the view's own keydown listener (the keymap), so `ownKey` is known here.
+    view.root.addEventListener('keydown', onKeyDown)
+    view.root.addEventListener('compositionstart', hide)
+    internal.touch()
     return () => {
       ctx.storage?.cancelDrag()
       doc.removeEventListener('pointermove', onPointerMove)
-      view.root.removeEventListener('compositionstart', onCompositionStart)
+      view.root.removeEventListener('keydown', onKeyDown)
+      view.root.removeEventListener('compositionstart', hide)
+      internal.touch()
     }
   },
+  onUpdate: (ctx, { tr }) => {
+    const internal = internalOf(ctx.storage)
+    if (!internal) return
+    const s = ctx.storage!.getState()
+    const origin = tr.meta.origin
+    const hover = s.hover && mapRef(s.hover, tr)
+    let dragging = s.dragging
+    if (dragging) {
+      const blocks = dragging.blocks.map((b) => mapRef(b, tr))
+      dragging = blocks.every((b) => b) ? { blocks: blocks as BlockRef[], target: null } : null
+    }
+    if (!s.dragging && (origin === 'input' || origin === 'paste')) internal.set({ hover: null, via: 'hidden', dragging })
+    else internal.set({ hover, dragging })
+  },
+  onSelectionUpdate: (ctx, { tr }) => {
+    const internal = internalOf(ctx.storage)
+    if (!internal || tr.docChanged) return
+    const s = ctx.storage!.getState()
+    if (s.dragging || (s.via !== 'caret' && s.via !== 'hidden')) return
+    internal.set({ hover: caretBlock(ctx.editor as AnyEditor, tr), via: 'caret' })
+  },
   onFocus: (ctx) => {
-    const s = ctx.getState()
-    if (s.via === 'pointer' || s.dragging) return
+    const internal = internalOf(ctx.storage)
+    const s = ctx.storage?.getState()
+    if (!internal || !s || s.via === 'pointer' || s.dragging) return
     const editor = ctx.editor as AnyEditor
-    const hover = caretBlock(editor, editor.state)
-    if (!sameRef(hover, s.hover) || s.via !== 'caret') dispatchMeta(editor, { hover, via: 'caret' })
+    internal.set({ hover: caretBlock(editor, editor.state), via: 'caret' })
   },
   onBlur: (ctx, e) => {
-    const s = ctx.getState()
-    if (s.via !== 'caret' && s.via !== 'hidden') return
+    const internal = internalOf(ctx.storage)
+    const s = ctx.storage?.getState()
+    if (!internal || !s || (s.via !== 'caret' && s.via !== 'hidden')) return
     const to = e.relatedTarget as Element | null
     if (to && typeof to.closest === 'function' && to.closest(`[${HANDLE_ATTR}]`)) return
-    dispatchMeta(ctx.editor as AnyEditor, { hover: null, via: null })
+    internal.set({ hover: null, via: null })
   },
 })
+
+/** A readable name of a node type, for labels and announcements: `bulletList` gives `bullet list`. */
+export function blockLabel(type: string): string {
+  return type
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[-_]+/g, ' ')
+    .toLowerCase()
+}

@@ -26,7 +26,9 @@ import {
   canMoveBlocks,
   dropTargets,
   handleBlockAt,
+  HANDLE_ATTR,
   isHandleBlock,
+  scrollParent,
   targetAt,
   type ActivateEvent,
   type BlockHandleOptions,
@@ -89,7 +91,7 @@ const idAt = (editor: { state: { doc: DeepReadonly<Doc> } }, path: Path): string
   return (node as { id: string }).id
 }
 const storageOf = (editor: unknown) => (editor as { storage: { blockHandle: BlockHandleStorage } }).storage.blockHandle
-const stateOf = (editor: AnyEditor) => editor.getPluginState<BlockHandleState>('blockHandle')
+const stateOf = (editor: unknown): BlockHandleState => storageOf(editor).getState()
 const t = (parent: Path, index: number): DropTarget => ({ parent, index })
 
 describe('isHandleBlock / handleBlockAt', () => {
@@ -437,9 +439,18 @@ describe('hover state', () => {
     expect(stateOf(ed).hover).toBeNull()
   })
 
-  it('hover meta trs stay out of history', () => {
+  it('hover changes dispatch no transaction (the state is in storage) and notify subscribers', () => {
     const e = setup(doc(p('A'), p('B')))
+    const trs = vi.fn()
+    const changes = vi.fn()
+    e.on('transaction', trs)
+    storageOf(e).subscribe(changes)
+    const before = storageOf(e).getState()
     storageOf(e).setHover({ id: idAt(e, [1]), path: [1] })
+    storageOf(e).setHover({ id: idAt(e, [1]), path: [1] })
+    expect(trs).not.toHaveBeenCalled()
+    expect(changes).toHaveBeenCalledTimes(1)
+    expect(storageOf(e).getState()).not.toBe(before)
     expect(e.can().undo()).toBe(false)
   })
 })
@@ -594,5 +605,220 @@ describe('drag controller', () => {
     expect(stateOf(m.ed).hover?.path).toEqual([1])
     pointer('pointermove', 500, 35)
     expect(stateOf(m.ed).hover).toBeNull()
+  })
+})
+
+describe('review fixes', () => {
+  it('never moves cells, rows or children of an unknown element; unknown blocks themselves may move', () => {
+    const e = setup(doc(table(row(cell(p('a')), cell(p('b'))), row(cell(p('c')), cell(p('d')))), p('P')))
+    expect(e.commands.moveBlock([0, 0, 0], t([0, 0], 2))).toBe(false)
+    expect(e.commands.moveBlock([0, 0], t([0], 2))).toBe(false)
+    const u = setup(doc(el('mystery', p('inner')), p('P')))
+    const before = u.state.doc
+    expect(u.commands.moveBlock([0, 0], t([], 2))).toBe(false)
+    expect(u.state.doc).toBe(before)
+    expect(u.commands.moveBlock([0], t([], 2))).toBe(true)
+    expect((u.state.doc.children[1] as { type: string }).type).toBe('mystery')
+  })
+
+  it('keeps every mapped range when the main range is inside the moved block', () => {
+    const two = {
+      ranges: [
+        { anchor: { path: [0, 0], offset: 1 }, focus: { path: [0, 0], offset: 1 } },
+        { anchor: { path: [2, 0], offset: 1 }, focus: { path: [2, 0], offset: 1 } },
+      ],
+      main: 0,
+    }
+    const e = setup(doc(p('A'), p('B'), p('C')), two)
+    expect(e.commands.moveBlock([0], t([], 3))).toBe(true)
+    const s = e.state.selection!
+    expect(s.ranges.map((r) => r.anchor)).toEqual([
+      { path: [1, 0], offset: 1 },
+      { path: [2, 0], offset: 1 },
+    ])
+    expect(mainRange(s).anchor).toEqual({ path: [2, 0], offset: 1 })
+    // Main range outside: a caret at the moved block.
+    const f = setup(doc(p('A'), p('B'), p('C')), { ...two, main: 1 })
+    f.commands.moveBlock([0], t([], 2))
+    expect(f.state.selection).toEqual(sel([1, 0], 0))
+  })
+
+  it('keyboard moves stay inside a table cell', () => {
+    const e = setup(doc(table(row(cell(p('a'), p('b'))))), sel([0, 0, 0, 1, 0], 0))
+    expect(e.commands.moveBlockUp()).toBe(true)
+    expect(shapeOf(e)).toBe('table[tableRow[tableCell[b,a]]]')
+    const before = e.state
+    expect(e.commands.moveBlockUp()).toBe(false)
+    expect(e.state).toBe(before)
+    expect(e.commands.moveBlockDown()).toBe(true)
+    expect(e.commands.moveBlockDown()).toBe(false)
+  })
+
+  it('moveBlockUp / Down take an explicit block', () => {
+    const e = setup(doc(p('A'), p('B'), p('C')), sel([0, 0], 0))
+    expect(e.commands.moveBlockUp([2])).toBe(true)
+    expect(shapeOf(e)).toBe('A,C,B')
+  })
+
+  it('focusHandle shows the caret block and asks the views to focus it (Alt-F10)', () => {
+    const e = setup(doc(p('A'), p('B')), sel([1, 0], 0))
+    expect(storageOf(e).focusHandle()).toBe(false)
+    const asked = vi.fn()
+    storageOf(e).onFocusRequest(asked)
+    expect(e.runKeymap('Alt-F10')).toBe(true)
+    expect(asked).toHaveBeenCalledTimes(1)
+    expect(stateOf(e)).toMatchObject({ hover: { id: idAt(e, [1]), path: [1] }, via: 'caret' })
+    const off = setup(doc(p('A')), sel([0, 0], 0), { focusKey: false })
+    storageOf(off).onFocusRequest(asked)
+    expect(off.runKeymap('Alt-F10')).toBe(false)
+  })
+
+  it('keyboard moves are announced (the handle arrows and the shortcuts)', () => {
+    const e = setup(doc(p('A'), quote(p('B'))), sel([0, 0], 0))
+    const moves: unknown[] = []
+    storageOf(e).onKeyboardMove((m) => moves.push(m))
+    expect(storageOf(e).moveHandleBlock({ id: idAt(e, [1]), path: [1] }, 'up')).toBe(true)
+    expect(moves).toEqual([{ blocks: [{ id: idAt(e, [0]), path: [0] }], types: ['blockquote'], dir: 'up' }])
+    expect(storageOf(e).moveHandleBlock({ id: idAt(e, [0]), path: [0] }, 'up')).toBe(false)
+    expect(e.runKeymap('Mod-Shift-ArrowUp')).toBe(true)
+    expect(moves[1]).toEqual({ blocks: [{ id: idAt(e, [0]), path: [0] }], types: ['paragraph'], dir: 'up' })
+  })
+
+  it('a throwing activation listener is reported and the others still run', () => {
+    const e = setup(doc(p('A')))
+    const second = vi.fn()
+    storageOf(e).onActivate(() => {
+      throw new Error('boom')
+    })
+    storageOf(e).onActivate(second)
+    expect(stateOf(e).popup).toBe(true)
+    storageOf(e).activate({ id: idAt(e, [0]), path: [0] })
+    expect(second).toHaveBeenCalledTimes(1)
+    expect(errors).toHaveBeenCalledTimes(1)
+    errors.mockClear()
+  })
+
+  it('dropTargets stays fast on long docs (perf guard)', () => {
+    const items = Array.from({ length: 6000 }, (_, i) => li(p(`item ${i}`)))
+    const e = setup(doc(p('P'), ul(...items)))
+    const t0 = performance.now()
+    const forItem = dropTargets(e as unknown as AnyEditor, [[1, 10]])
+    const forPara = dropTargets(e as unknown as AnyEditor, [[0]])
+    const elapsed = performance.now() - t0
+    expect(forItem.length).toBe(6000 - 1)
+    expect(forPara.length).toBe(6000 + 1)
+    expect(elapsed).toBeLessThan(2000)
+    const flat = setup(doc(...Array.from({ length: 6000 }, (_, i) => p(`p${i}`))))
+    const t1 = performance.now()
+    expect(dropTargets(flat as unknown as AnyEditor, [[3000]]).length).toBe(5999)
+    expect(performance.now() - t1).toBeLessThan(1000)
+  })
+})
+
+describe('review fixes (mounted)', () => {
+  const pointerAt = (target: EventTarget, type: string, x: number, y: number, extra: object = {}) =>
+    target.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, ...extra }))
+
+  it('the gutter gives a table or a list; inside, cells and nested items resolve', () => {
+    const m = mounted(doc(table(row(cell(p('c1')), cell(p('c2')))), ul(li(p('a'), ul(li(p('b')))))))
+    m.boxes(
+      [
+        [[0], { left: 0, top: 0, width: 200, height: 40 }],
+        [[0, 0], { left: 0, top: 0, width: 200, height: 40 }],
+        [[0, 0, 0], { left: 0, top: 0, width: 100, height: 40 }],
+        [[0, 0, 1], { left: 100, top: 0, width: 100, height: 40 }],
+        [[0, 0, 0, 0], { left: 8, top: 8, width: 84, height: 24 }],
+        [[0, 0, 1, 0], { left: 108, top: 8, width: 84, height: 24 }],
+        [[1], { left: 0, top: 50, width: 200, height: 40 }],
+        [[1, 0], { left: 40, top: 50, width: 160, height: 40 }],
+        [[1, 0, 0], { left: 40, top: 50, width: 160, height: 20 }],
+        [[1, 0, 1], { left: 40, top: 70, width: 160, height: 20 }],
+        [[1, 0, 1, 0], { left: 80, top: 70, width: 120, height: 20 }],
+        [[1, 0, 1, 0, 0], { left: 80, top: 70, width: 120, height: 20 }],
+      ],
+      { left: 0, top: 0, width: 200, height: 90 },
+    )
+    const at = (x: number, y: number) => blockAtCoords(m.e.view!, x, y)?.path
+    expect(at(-20, 20)).toEqual([0])
+    expect(at(50, 20)).toEqual([0, 0, 0, 0])
+    expect(at(150, 20)).toEqual([0, 0, 1, 0])
+    expect(at(104, 20)).toEqual([0, 0, 1, 0])
+    expect(at(-20, 80)).toEqual([1])
+    expect(at(100, 80)).toEqual([1, 0, 1, 0])
+    expect(at(20, 80)).toEqual([1, 0])
+  })
+
+  it('the pointer on a handle keeps its block (a handle may sit over another block)', () => {
+    const m = mounted(doc(p('A'), p('B'), p('C')))
+    m.boxes(
+      [
+        [[0], { left: 0, top: 0, width: 200, height: 20 }],
+        [[1], { left: 0, top: 30, width: 200, height: 20 }],
+        [[2], { left: 0, top: 60, width: 200, height: 20 }],
+      ],
+      { left: 0, top: 0, width: 200, height: 80 },
+    )
+    pointerAt(document, 'pointermove', 10, 35)
+    expect(stateOf(m.e).hover?.path).toEqual([1])
+    const handleEl = document.createElement('button')
+    handleEl.setAttribute(HANDLE_ATTR, '')
+    document.body.append(handleEl)
+    pointerAt(handleEl, 'pointermove', 10, 5)
+    expect(stateOf(m.e).hover?.path).toEqual([1])
+  })
+
+  it('keydown in the root hides the handle, except modifiers and the plugin’s own keys; compositionstart too', () => {
+    const m = mounted(doc(p('A'), p('B')), sel([1, 0], 0))
+    const root = m.e.view!.root
+    const key = (init: KeyboardEventInit) => root.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+    storageOf(m.e).setHover({ id: idAt(m.e, [0]), path: [0] })
+    key({ key: 'Shift', shiftKey: true })
+    expect(stateOf(m.e).via).toBe('pointer')
+    key({ key: 'Enter' })
+    expect(stateOf(m.e)).toMatchObject({ hover: null, via: 'hidden' })
+    storageOf(m.e).setHover({ id: idAt(m.e, [1]), path: [1] })
+    key({ key: 'ArrowUp', ctrlKey: true, shiftKey: true })
+    expect(shapeOf(m.e)).toBe('B,A')
+    expect(stateOf(m.e)).toMatchObject({ hover: { path: [0] }, via: 'pointer' })
+    root.dispatchEvent(new Event('compositionstart', { bubbles: true }))
+    expect(stateOf(m.e)).toMatchObject({ hover: null, via: 'hidden' })
+  })
+
+  it('no press while composing; a release of another pointer or button is ignored', () => {
+    const m = mounted(doc(p('A')))
+    const events: ActivateEvent[] = []
+    storageOf(m.e).onActivate((ev) => events.push(ev))
+    const block = { id: idAt(m.e, [0]), path: [0] }
+    m.e.view!.composing = true
+    storageOf(m.e).beginPointer(block, { clientX: 0, clientY: 0 })
+    pointerAt(document, 'pointerup', 0, 0)
+    expect(events).toHaveLength(0)
+    m.e.view!.composing = false
+    storageOf(m.e).beginPointer(block, { clientX: 0, clientY: 0, pointerId: 1 })
+    document.dispatchEvent(Object.assign(new MouseEvent('pointerup', { bubbles: true }), { pointerId: 2 }))
+    pointerAt(document, 'pointerup', 0, 0, { button: 2 })
+    expect(events).toHaveLength(0)
+    document.dispatchEvent(Object.assign(new MouseEvent('pointerup', { bubbles: true }), { pointerId: 1 }))
+    expect(events).toHaveLength(1)
+  })
+
+  it('auto-scroll scrolls a scrollable editor root itself', () => {
+    const m = mounted(doc(p('A'), p('B'), p('C')))
+    m.boxes(
+      [
+        [[0], { left: 0, top: 0, width: 200, height: 20 }],
+        [[1], { left: 0, top: 30, width: 200, height: 20 }],
+        [[2], { left: 0, top: 60, width: 200, height: 20 }],
+      ],
+      { left: 0, top: 0, width: 200, height: 80 },
+    )
+    m.host.style.overflowY = 'auto'
+    Object.defineProperty(m.host, 'scrollHeight', { value: 1000, configurable: true })
+    Object.defineProperty(m.host, 'clientHeight', { value: 80, configurable: true })
+    expect(scrollParent(m.host)).toBe(m.host)
+    storageOf(m.e).beginPointer({ id: idAt(m.e, [0]), path: [0] }, { clientX: -10, clientY: 10 })
+    pointerAt(document, 'pointermove', -10, 78)
+    expect(m.host.scrollTop).toBeGreaterThan(0)
+    storageOf(m.e).cancelDrag()
   })
 })

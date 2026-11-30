@@ -121,3 +121,13 @@ Anti-goals
 - Exact geometry rules for depth-by-x during a drag; ghost rendering; auto-scroll curve.
 - How keyboard moves step into/out of containers (document it).
 - File layout inside the packages; how the indicator is drawn (absolute element vs widget decoration).
+
+## 7. Implementation notes (block-handle, as built)
+- No `selector` option: `filter(node, path, editor)` covers it.
+- `dropTargets(editor, draggedPaths)` takes the editor (its registry and options), not the state; `targetAt` also takes
+  a measured `index` (`measureTargets`) so a drag does a binary search per pointer move.
+- The hover / drag state lives in the plugin storage (`getState` / `subscribe`), not in the editor state, so hovering
+  dispatches no transaction; it also carries `via` and `popup`.
+- `Mod-Shift-↑/↓` override macOS select-to-document-start/end when a move applies (the shortcut is consumed only then).
+- Keyboard access: `Alt-F10` (`focusKey`) focuses the caret block's handle, rendered right after the editor root;
+  ArrowUp / ArrowDown on it move the block (announced in a live region); keyboard moves never leave a table cell.
