@@ -173,8 +173,23 @@ test('keyboard: Mod-Shift-ArrowUp / ArrowDown move the caret block', async ({ pa
   expect(await shape(page)).toEqual(INITIAL)
 })
 
-// The playground registers @penline/block-menu, so a click opens its menu; without an activation listener
-// the handle selects the block instead (covered by the package's unit and React tests).
+test('without a block menu (?noBlockMenu=1), clicking the handle selects the block and keeps the editor focused', async ({ page }) => {
+  await openScenario(page, 'blockHandle', '/?noBlockMenu=1')
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await setCaret(page, [0, 0], 0)
+  const h = await hoverHandle(page, 'bh-quote')
+  await expect(handle(page)).not.toHaveAttribute('aria-haspopup')
+  await page.mouse.click(h.x, h.y)
+  const sel = await page.evaluate(() => {
+    const s = window.editor.state.selection!
+    return s.ranges[s.main]
+  })
+  expect(sel).toEqual({ anchor: { path: [3, 0, 0], offset: 0 }, focus: { path: [3, 0, 0], offset: 'Quoted paragraph'.length } })
+  expect(await page.evaluate(() => window.editor.view!.root.contains(document.activeElement))).toBe(true)
+  await expect(page.locator('[data-penline-block-menu]')).toHaveCount(0)
+})
+
+// The playground registers @penline/block-menu by default: a click opens its menu.
 test('clicking the handle activates it for that block: the block menu opens, the selection stays', async ({ page }) => {
   await setCaret(page, [0, 0], 0)
   const h = await hoverHandle(page, 'bh-quote')

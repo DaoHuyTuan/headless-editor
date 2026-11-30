@@ -11,6 +11,7 @@ import { TagSuggestion, TagView, type TagViewProps } from '@penline/tag/react'
 import { SlashMenu } from '@penline/slash-menu/react'
 import { toggleNodeViews } from '@penline/toggle/react'
 import { CodePanel } from './CodePanel'
+import { blockMenu } from '@penline/block-menu'
 import { plugins } from './editor'
 import { fakeUpload, onUploadError, revokeFakeUploads } from './fake-upload'
 import { fetchTags, onCreateTag } from './fake-tags'
@@ -25,6 +26,10 @@ import { useStory } from './use-story'
 // (an inline object would re-render every node view of the type).
 // `?nativeToggle=1` leaves toggles to their renderHTML (`<details>` / `<summary>`, no React view).
 const nativeToggle = new URLSearchParams(window.location.search).get('nativeToggle') === '1'
+// `?noBlockMenu=1` leaves @penline/block-menu out: activating a block handle then selects its block.
+const noBlockMenu = new URLSearchParams(window.location.search).get('noBlockMenu') === '1'
+// The same type either way: the menu adds no commands, and BlockMenu renders nothing without its storage.
+const editorPlugins = noBlockMenu ? (plugins.filter((p) => p !== blockMenu) as unknown as typeof plugins) : plugins
 const nodeViews = {
   image: PlaygroundImageView,
   button: ButtonView,
@@ -94,7 +99,7 @@ export function App() {
   const story = useStory()
   const [docOpen, setDocOpen] = useState(false)
   const editor = useEditor({
-    plugins,
+    plugins: editorPlugins,
     content: story.content,
     nodeViews,
     pluginOptions,
@@ -136,7 +141,7 @@ export function App() {
         <LinkPopover editor={editor} classNames={linkPopoverClassNames} />
         <SlashMenu editor={editor} classNames={slashMenuClassNames} />
         <BlockHandle editor={editor} classNames={blockHandleClassNames} />
-        <BlockMenu editor={editor} classNames={blockMenuClassNames} />
+        {!noBlockMenu && <BlockMenu editor={editor} classNames={blockMenuClassNames} />}
         <details data-testid="doc-panel" className="mt-4" onToggle={(e) => setDocOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer font-semibold">Document</summary>
           {/* Serializes on every transaction, so it only renders while open. */}

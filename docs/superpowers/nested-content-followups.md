@@ -161,3 +161,16 @@ Plugin gaps:
   editor the focus back: each arrow-key move on a focused block handle fires an editor blur/focus pair (the handle
   takes the focus back). Core fix: skip writing the DOM selection when `document.activeElement` is a focusable element
   outside the root.
+
+## Block menu
+
+- A list item with children (a sublist, more blocks) only gets Text, Quote, Duplicate and Delete: the other "Turn into"
+  items lift it first and the lifted content is no single textblock. A convert-with-children step (keep the children as
+  a sublist of the converted item) would cover lists, toggle and code block.
+- Several selected list items (a run of items) get no "Turn into" item: the run-wide turn only handles textblocks.
+- A code block holding several lines has no Text item (`setBlockType` refuses the `\n`); it could split at each `\n`
+  into paragraphs.
+- The handle has `aria-haspopup="menu"` but no `aria-expanded` / `aria-controls` while the menu is open (the menu is
+  rendered by another package; block-handle would need a way to learn the open state and the menu id).
+- A pointer press outside the menu on a spot that takes no focus gives the editor the focus for a moment (the closing
+  menu hands it over before the browser moves it, if it does).

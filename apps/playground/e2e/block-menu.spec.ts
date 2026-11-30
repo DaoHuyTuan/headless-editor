@@ -146,3 +146,11 @@ test('Escape after a click closes the menu and focuses the editor; a click outsi
   await expect(menu(page)).toHaveCount(0)
   expect(await shape(page)).toEqual(INITIAL)
 })
+
+test('clicking the handle of the open block again closes the menu', async ({ page }) => {
+  await openMenu(page, 'bh-first')
+  const h = (await handle(page).boundingBox())!
+  await page.mouse.click(h.x + h.width / 2, h.y + h.height / 2)
+  await expect(page.locator('[data-penline-block-menu]')).toHaveCount(0)
+  expect(await editorFocused(page)).toBe(true)
+})
