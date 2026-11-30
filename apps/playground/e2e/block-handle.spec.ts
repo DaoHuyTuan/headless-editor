@@ -173,16 +173,19 @@ test('keyboard: Mod-Shift-ArrowUp / ArrowDown move the caret block', async ({ pa
   expect(await shape(page)).toEqual(INITIAL)
 })
 
-test('clicking the handle selects the block and keeps the editor focused', async ({ page }) => {
+// The playground registers @penline/block-menu, so a click opens its menu; without an activation listener
+// the handle selects the block instead (covered by the package's unit and React tests).
+test('clicking the handle activates it for that block: the block menu opens, the selection stays', async ({ page }) => {
   await setCaret(page, [0, 0], 0)
   const h = await hoverHandle(page, 'bh-quote')
   await page.mouse.click(h.x, h.y)
-  const sel = await page.evaluate(() => {
+  await expect(page.locator('[data-penline-block-menu] [role=menu]')).toBeFocused()
+  const state = await page.evaluate(() => {
     const s = window.editor.state.selection!
-    return s.ranges[s.main]
+    const menu = (window.editor.storage as unknown as { blockMenu: { getState(): { block: { id: string } | null } } }).blockMenu
+    return { range: s.ranges[s.main], block: menu.getState().block?.id }
   })
-  expect(sel).toEqual({ anchor: { path: [3, 0, 0], offset: 0 }, focus: { path: [3, 0, 0], offset: 'Quoted paragraph'.length } })
-  expect(await page.evaluate(() => window.editor.view!.root.contains(document.activeElement))).toBe(true)
+  expect(state).toEqual({ range: { anchor: { path: [0, 0], offset: 0 }, focus: { path: [0, 0], offset: 0 } }, block: 'bh-quoted' })
 })
 
 test('drag a block of the second column (its handle sits over the first column)', async ({ page }) => {

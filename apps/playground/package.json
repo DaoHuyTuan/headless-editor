@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@penline/block-handle": "workspace:*",
+    "@penline/block-menu": "workspace:*",
     "@penline/blockquote": "workspace:*",
     "@penline/bold": "workspace:*",
     "@penline/button": "workspace:*",

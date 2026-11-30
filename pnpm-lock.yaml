@@ -193,6 +193,9 @@ importers:
       '@penline/block-handle':
         specifier: workspace:*
         version: link:../../packages/plugins/block-handle
+      '@penline/block-menu':
+        specifier: workspace:*
+        version: link:../../packages/plugins/block-menu
       '@penline/blockquote':
         specifier: workspace:*
         version: link:../../packages/plugins/blockquote

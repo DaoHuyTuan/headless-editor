@@ -21,6 +21,7 @@ export type StoryId =
   | 'link'
   | 'slashMenu'
   | 'blockHandle'
+  | 'blockMenu'
 
 export interface Story {
   id: StoryId
@@ -391,6 +392,15 @@ export const stories: readonly Story[] = [
     title: 'Block handle',
     description:
       'Hover a block and drag its handle to move it, into or out of lists, quotes, toggles and cells (Escape cancels); Ctrl/Cmd+Shift+ArrowUp / ArrowDown moves the caret block.',
+    content: blockHandleDoc,
+  },
+  {
+    id: 'blockMenu',
+    group: 'Block handle',
+    slug: 'menu',
+    title: 'Block menu',
+    description:
+      'Click a block’s handle (or press Alt-F10, then Enter) to open its menu: turn it into another type, duplicate or delete it; Escape closes the menu.',
     content: blockHandleDoc,
   },
 ]

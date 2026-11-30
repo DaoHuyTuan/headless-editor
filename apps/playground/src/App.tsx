@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { BlockHandle } from '@penline/block-handle/react'
+import { BlockMenu } from '@penline/block-menu/react'
 import { ButtonView } from '@penline/button/react'
 import { CodeBlockView } from '@penline/code-block/react'
 import { LinkPopover } from '@penline/link/react'
@@ -60,6 +61,13 @@ const blockHandleClassNames = {
   icon: 'text-xs leading-none tracking-[-2px]',
   indicator: 'z-10 -mt-px h-0.5 rounded bg-blue-500',
   ghost: 'z-20 ml-3 mt-3 max-w-60 truncate rounded border border-neutral-300 bg-white px-2 py-0.5 text-sm opacity-80 shadow-md',
+}
+const blockMenuClassNames = {
+  popup: 'z-20 mt-1 max-h-80 min-w-52 overflow-y-auto rounded border border-neutral-300 bg-white py-1 text-sm shadow-md',
+  menu: 'outline-none',
+  groupLabel: 'px-2.5 pb-0.5 pt-1.5 text-xs font-semibold uppercase text-neutral-500',
+  item: 'flex cursor-pointer items-baseline gap-2 px-2.5 py-0.5 data-[selected]:bg-blue-600 data-[selected]:text-white',
+  empty: 'px-2.5 py-0.5 text-neutral-500',
 }
 const mentionClassNames = { root: 'rounded-sm bg-blue-100 px-0.5 text-blue-800' }
 const linkPopoverClassNames = {
@@ -128,6 +136,7 @@ export function App() {
         <LinkPopover editor={editor} classNames={linkPopoverClassNames} />
         <SlashMenu editor={editor} classNames={slashMenuClassNames} />
         <BlockHandle editor={editor} classNames={blockHandleClassNames} />
+        <BlockMenu editor={editor} classNames={blockMenuClassNames} />
         <details data-testid="doc-panel" className="mt-4" onToggle={(e) => setDocOpen(e.currentTarget.open)}>
           <summary className="cursor-pointer font-semibold">Document</summary>
           {/* Serializes on every transaction, so it only renders while open. */}
