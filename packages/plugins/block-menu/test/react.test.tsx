@@ -203,6 +203,29 @@ describe('BlockMenu', () => {
     expect(t.popup()).toBeNull()
   })
 
+  it('clicking the handle of the open block again closes the menu', () => {
+    const t = setup()
+    clickOpen(t, 1)
+    expect(t.popup()).not.toBeNull()
+    clickOpen(t, 1)
+    expect(t.popup()).toBeNull()
+    expect(document.activeElement).toBe(t.root)
+    // Another block's handle: closes, then opens for that block.
+    clickOpen(t, 1)
+    clickOpen(t, 2)
+    expect(t.menuStorage.getState().block?.path).toEqual([2])
+    expect(document.activeElement).toBe(t.menu())
+  })
+
+  it('reopening for another block while open keeps it open, focused', () => {
+    const t = setup()
+    clickOpen(t, 0)
+    act(() => void t.menuStorage.open({ id: t.editor().state.doc.children[2]!.id, path: [2] }, { source: 'pointer' }))
+    expect(t.menuStorage.getState()).toMatchObject({ open: true, block: { path: [2] } })
+    expect(t.popup()).not.toBeNull()
+    expect(document.activeElement).toBe(t.menu())
+  })
+
   it('pointer moves over the menu do not reach the document (the handle stays)', () => {
     const t = setup()
     clickOpen(t, 0)

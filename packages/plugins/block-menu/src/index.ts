@@ -610,7 +610,7 @@ const internals = new WeakMap<BlockMenuStorage, Internal>()
 /**
  * Block menu: opens a menu for a block when its handle (`@penline/block-handle`, required before it in
  * the plugin list) is activated, by registering on `storage.blockHandle.onActivate` while a view is
- * mounted (so the handle has `aria-haspopup="menu"`). The menu acts on the activated block, or on the
+ * mounted (so the handle has `aria-haspopup="menu"`); activating the handle of the open block closes it. The menu acts on the activated block, or on the
  * main range's run of sibling blocks when it holds the block (`blocksToMove`). Items: the `items`
  * option (`defaultBlockMenuItems` by default), built when the menu opens and again after each doc
  * change while it is open; the menu closes when a doc change removes its block, on unmount and on
@@ -625,6 +625,8 @@ export const blockMenu = definePlugin({
     const subscribers = new Set<() => void>()
     let state: BlockMenuState = CLOSED
     let all: BlockMenuItem[] = []
+    // The doc the items were built for: one dispatch committing several trs builds them once.
+    let builtFor: ReadDoc | null = null
     const set = (next: BlockMenuState) => {
       state = next
       for (const listener of [...subscribers]) listener()
@@ -683,6 +685,7 @@ export const blockMenu = definePlugin({
         const blocks = blocksToMove(ed, ref).map((p) => ({ id: (elementAt(doc, p) as ReadEl).id, path: p }))
         const target: BlockMenuTarget = { ...ref, blocks }
         all = build(target)
+        builtFor = doc
         set({ open: true, block: target, anchor: info.anchor ?? null, source: info.source ?? 'pointer', query: '', items: visible(''), index: 0 })
         return true
       },
@@ -690,6 +693,7 @@ export const blockMenu = definePlugin({
         const was = state
         if (!was.open) return
         all = []
+        builtFor = null
         set(CLOSED)
         if (!focus) return
         const handle = (editor().storage as unknown as { blockHandle?: BlockHandleStorage }).blockHandle
@@ -725,6 +729,7 @@ export const blockMenu = definePlugin({
       sync: () => {
         if (!state.open || !state.block) return
         const doc = editor().state.doc
+        if (doc === builtFor) return
         const path = locate(doc, state.block)
         if (!path) return storage.close()
         const blocks = state.block.blocks.flatMap((b) => {
@@ -733,6 +738,7 @@ export const blockMenu = definePlugin({
         })
         const target: BlockMenuTarget = { id: state.block.id, path, blocks: blocks.length > 0 ? blocks : [{ id: state.block.id, path }] }
         all = build(target)
+        builtFor = doc
         const items = visible(state.query)
         set({ ...state, block: target, items, index: clamp(state.index, items.length) })
       },
@@ -743,7 +749,10 @@ export const blockMenu = definePlugin({
     const storage = ctx.storage!
     const handle = (ctx.editor.storage as unknown as { blockHandle?: BlockHandleStorage }).blockHandle
     const off = handle?.onActivate(({ block, anchor, source }) => {
-      storage.open(block, { anchor, source })
+      // The handle of the open block toggles the menu closed.
+      const s = storage.getState()
+      if (s.open && s.block?.id === block.id) storage.close({ focus: true })
+      else storage.open(block, { anchor, source })
     })
     return () => {
       off?.()

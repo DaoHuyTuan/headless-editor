@@ -507,6 +507,43 @@ describe('storage', () => {
     expect(asked).toHaveBeenCalledWith(block)
   })
 
+  it('activating the handle of the open block closes the menu (a toggle); another block reopens it', () => {
+    const e = mounted(doc(p('A'), p('B')))
+    const focus = vi.spyOn(e.view!, 'focus')
+    const a = { id: idAt(e, [0]), path: [0] }
+    handleOf(e).activate(a, { source: 'pointer' })
+    expect(menuOf(e).getState().open).toBe(true)
+    handleOf(e).activate(a, { source: 'pointer' })
+    expect(menuOf(e).getState().open).toBe(false)
+    expect(focus).toHaveBeenCalled()
+    handleOf(e).activate(a, { source: 'pointer' })
+    handleOf(e).activate({ id: idAt(e, [1]), path: [1] }, { source: 'pointer' })
+    expect(menuOf(e).getState()).toMatchObject({ open: true, block: { id: idAt(e, [1]) } })
+  })
+
+  it('builds the items once per doc, however many trs one dispatch commits', () => {
+    // A plugin appending a doc change: one dispatch, two committed trs, two onUpdate calls.
+    const appender = definePlugin({
+      name: 'appender',
+      appendTransaction: (trs, _old, state, ctx) => {
+        if (!trs.some((t) => t.meta.origin === 'command') || state.doc.children.length > 3) return null
+        const tr = ctx.editor.createTransaction()
+        tr.insertNode([state.doc.children.length], el('paragraph', txt('appended')) as ElementNode)
+        return tr
+      },
+    })
+    const built = vi.fn(({ defaults }: { defaults: readonly BlockMenuItem[] }) => defaults)
+    const e = createTestEditor({ plugins: [...BASE, appender, blockMenu.configure({ items: built })] as const, doc: doc(p('A'), p('B')) }) as unknown as AnyEditor
+    const host = document.createElement('div')
+    document.body.append(host)
+    e.mount(host)
+    menuOf(e).open({ id: idAt(e, [0]), path: [0] })
+    expect(built).toHaveBeenCalledTimes(1)
+    ;(e.commands as unknown as { moveBlock(from: Path, to: { parent: Path; index: number }): boolean }).moveBlock([1], { parent: [], index: 0 })
+    expect(shapeOf(e)).toBe('B, A, appended')
+    expect(built).toHaveBeenCalledTimes(2)
+  })
+
   it('destroy closes and unregisters', () => {
     const e = mounted(doc(p('A')))
     menuOf(e).open({ id: idAt(e, [0]), path: [0] })

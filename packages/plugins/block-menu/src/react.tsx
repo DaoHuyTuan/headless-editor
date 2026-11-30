@@ -20,6 +20,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { AnyPlugin, Editor } from '@penline/core'
 import { dataAttrs, resolveParts, type ViewCustomization } from '@penline/react'
+import { HANDLE_ATTR, type BlockHandleStorage } from '@penline/block-handle'
 import type { BlockMenuItem, BlockMenuState, BlockMenuStorage, BlockMenuTarget } from './index'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
@@ -132,9 +133,10 @@ const PRINTABLE = /^\S$/u
  * highlight (wrapping), Home / End, Enter runs the highlighted item, Escape closes and gives the focus
  * back (to the handle when opened by keyboard, else the editor), Tab closes the same way; without a
  * search field a printable key highlights the next item starting with it. A pointer press outside the
- * menu closes it, and so does the focus leaving it for another element; when it closes with the focus
- * inside (its block removed, say), the editor gets the focus. Pointer moves over the menu do not reach
- * the document (the block handle does not follow the pointer under it).
+ * menu (but not on the handle of its block, whose activation closes it) closes it, and so does the focus
+ * leaving it for another element; when it closes with the focus inside (its block removed, say), the
+ * editor gets the focus. Pointer moves over the menu do not reach the document (the block handle does
+ * not follow the pointer under it).
  * @experimental Level 4 customization API; may change without a deprecation cycle.
  */
 export function useBlockMenu(editor: AnyEditor, { ariaLabel = 'Block actions', search = false }: { ariaLabel?: string; search?: boolean } = {}): BlockMenuApi {
@@ -164,6 +166,8 @@ export function useBlockMenu(editor: AnyEditor, { ariaLabel = 'Block actions', s
       // Closed with the focus inside (the popup is already gone, so the focus fell to the body): to the editor.
       const doc = el?.ownerDocument ?? (typeof document !== 'undefined' ? document : null)
       const now = doc?.activeElement ?? null
+      // Still open (reopened for another block): the next opening takes the focus.
+      if (storage?.getState().open) return
       if (doc && (!now || now === doc.body || (el && el.contains(now)))) editor.view?.focus()
     }
     // Per opening (block id and anchor), not per path change.
@@ -174,6 +178,10 @@ export function useBlockMenu(editor: AnyEditor, { ariaLabel = 'Block actions', s
     const onPointerDown = (e: Event) => {
       const el = popupEl.current
       if (el && e.target instanceof Node && el.contains(e.target)) return
+      // A press on the handle of the menu's own block: its activation toggles the menu closed.
+      const onHandle = e.target instanceof Element && e.target.closest(`[${HANDLE_ATTR}]`)
+      const hover = (editor.storage as unknown as { blockHandle?: BlockHandleStorage }).blockHandle?.getState().hover
+      if (onHandle && hover && hover.id === storage?.getState().block?.id) return
       storage?.close()
     }
     document.addEventListener('pointerdown', onPointerDown, true)

@@ -29,7 +29,7 @@ const plugins = [paragraph, blockquote, ...lists, blockHandle, blockMenu] as con
 
 - **Opening.** While a view is mounted, the plugin registers on `storage.blockHandle.onActivate`, so the handle gets
   `aria-haspopup="menu"` and a click on it (or Enter / Space on the focused handle, `Alt-F10` focuses it) opens the menu
-  for its block, at the handle. Without `@penline/block-handle` nothing opens it but `storage.blockMenu.open(block)`.
+  for its block, at the handle; activating the handle of the open block closes it again. Without `@penline/block-handle` nothing opens it but `storage.blockMenu.open(block)`.
 - **The blocks it acts on.** The activated block, or the main range's run of sibling blocks when it holds the block and
   spans several (`blocksToMove`, the same rule as a drag).
 - **Items** are built when the menu opens, and again after each doc change while it is open. The menu closes when a doc
@@ -105,7 +105,8 @@ moved left to stay in it), following the block on scroll:
 Keyboard: the focus moves into the menu when it opens (the search field, else the menu). ArrowDown / ArrowUp (wrapping),
 Home / End, a letter (without a search field) jumps to the next item starting with it, Enter runs the highlighted item,
 Escape (or Tab) closes it and gives the focus back to the handle when the menu was opened by keyboard, else to the editor.
-A pointer press outside the menu closes it, and so does the focus leaving it. `useBlockMenu(editor, { ariaLabel?, search? })`
+A pointer press outside the menu closes it (on a spot that takes no focus, the editor gets it), and so does the focus
+leaving it. `useBlockMenu(editor, { ariaLabel?, search? })`
 is the hook behind it (state, `coords`, `popupProps`, `menuProps`, `searchProps`, `groupProps`, `itemProps`) for a
 custom UI; `BlockMenuParts` and `useBlockMenuContext()` are the parts and the API inside them.
 
