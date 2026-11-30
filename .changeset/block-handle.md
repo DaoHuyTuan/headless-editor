@@ -1,0 +1,5 @@
+---
+'@penline/block-handle': minor
+---
+
+New package: `@penline/block-handle`, a handle beside the block under the pointer or the caret. Drag it (pointer events, not native drag and drop) to move the block, or the selected run of sibling blocks, before or after any block at any depth where the schema accepts it (list items, quote children, toggle bodies, table cells), with a drop indicator, auto-scroll and Escape to cancel; `Mod-Shift-ArrowUp` / `Mod-Shift-ArrowDown` move the selection's blocks. A move is `move_node` ops on one tr (one undo step, ids kept; a container the move empties is removed with it), or no ops when the result would be invalid. Commands `moveBlock(from, to)`, `moveBlockUp()`, `moveBlockDown()`, `selectBlock(path)`; helpers `dropTargets`, `canMoveBlocks`, `targetAt`, `blockAtCoords`, `isHandleBlock`, `handleBlockAt`, `blocksToMove`. Activating the handle (click, Enter, Space) calls the `storage.blockHandle.onActivate` listeners (the extension point for a block menu), or selects the block when there is none. React: `BlockHandle` and `useBlockHandle` in `@penline/block-handle/react`.
