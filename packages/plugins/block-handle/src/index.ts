@@ -152,10 +152,11 @@ export interface BlockHandleStorage {
   /** Shows the handle for `block` (as if the pointer were on it), or hides it (null). */
   setHover(block: BlockRef | null): void
   /**
-   * Shows the handle of the caret's block and asks the views (`onFocusRequest`) to focus it. False
-   * when there is no caret block or no listener focused a handle. Bound to the `focusKey` option.
+   * Shows the handle of the caret's block (of `block` when given, found by id when its path is stale)
+   * and asks the views (`onFocusRequest`) to focus it. False when there is no such block or no
+   * listener focused a handle. Bound to the `focusKey` option (without `block`).
    */
-  focusHandle(): boolean
+  focusHandle(block?: BlockRef): boolean
   /**
    * Called when `focusHandle` asks for the focus; returns its remover. A listener returns true when it
    * gave the focus to a handle (the React handle listens). `focusHandle` is true only then.
@@ -1038,9 +1039,9 @@ export const blockHandle = definePlugin({
       },
       activate,
       setHover: (block) => set({ hover: block, via: block ? 'pointer' : null }),
-      focusHandle: () => {
+      focusHandle: (of) => {
         const ed = editor()
-        const block = caretBlock(ed, ed.state)
+        const block = of ? current(of) : caretBlock(ed, ed.state)
         if (!block || focusListeners.size === 0) return false
         set({ hover: block, via: 'caret' })
         let focused = false

@@ -677,6 +677,18 @@ describe('review fixes', () => {
     expect(off.runKeymap('Alt-F10')).toBe(false)
   })
 
+  it('focusHandle(block) shows and focuses the handle of that block instead (a menu closing by keyboard)', () => {
+    const e = setup(doc(p('A'), p('B')), sel([0, 0], 0))
+    const asked = vi.fn(() => true)
+    storageOf(e).onFocusRequest(asked)
+    // Found by id when the path is stale.
+    expect(storageOf(e).focusHandle({ id: idAt(e, [1]), path: [0] })).toBe(true)
+    expect(asked).toHaveBeenCalledTimes(1)
+    expect(stateOf(e)).toMatchObject({ hover: { id: idAt(e, [1]), path: [1] }, via: 'caret' })
+    expect(storageOf(e).focusHandle({ id: 'gone', path: [5] })).toBe(false)
+    expect(asked).toHaveBeenCalledTimes(1)
+  })
+
   it('keyboard moves are announced (the handle arrows and the shortcuts)', () => {
     const e = setup(doc(p('A'), quote(p('B'))), sel([0, 0], 0))
     const moves: unknown[] = []
