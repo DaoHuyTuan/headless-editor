@@ -34,7 +34,7 @@ import {
   type SelectionRange,
   type Transaction,
 } from '@penline/core'
-import { childrenAt, editableTextEntries, isOpaque, mapSince, typeAt, validContent } from '@penline/core/internal'
+import { childrenAt, editableTextEntries, isOpaque, mapSince, typeAt, validAt, validContent } from '@penline/core/internal'
 import { blocksToMove, isHandleBlock, type BlockHandleStorage, type BlockRef } from '@penline/block-handle'
 
 type AnyEditor = Editor<readonly AnyPlugin[]>
@@ -263,6 +263,36 @@ function insideListItem(doc: ReadDoc, path: Path): boolean {
   return false
 }
 
+/**
+ * Moves the children of the nested list item at `item` into the list item holding its list, in its
+ * place: the list is split around the item (the items after it go to a new list of that type after its
+ * children), the item goes, and so does the list when it held only that item. `move_node` ops, so the
+ * blocks keep their ids and the selection follows them. False (the caller drops the tr) when the parent
+ * item or a list would be invalid.
+ */
+function liftIntoParentItem(tr: Transaction, item: Path): boolean {
+  const list = parentOf(item)
+  const owner = parentOf(list)
+  const i = lastOf(item)
+  const k = lastOf(list)
+  const listEl = elementAt(tr.doc, list)
+  const itemEl = elementAt(tr.doc, item)
+  if (!listEl || !itemEl) return false
+  const after = childrenAt(tr.doc, list).length - i - 1
+  const kids = (itemEl.children ?? []).length
+  if (after > 0) {
+    tr.insertNode([...owner, k + 1], { id: createId(), type: listEl.type, data: JSON.parse(JSON.stringify(listEl.data ?? {})), children: [] })
+    if (tr.rejected !== null) return false
+    for (let j = 0; j < after; j++) tr.apply({ type: 'move_node', path: [...list, i + 1], newPath: [...owner, k + 1, j] })
+  }
+  for (let t = 0; t < kids; t++) tr.apply({ type: 'move_node', path: [...item, 0], newPath: [...owner, k + 1 + t] })
+  tr.removeNode(item)
+  const emptied = i === 0
+  if (emptied) tr.removeNode(list)
+  const lists = [...(emptied ? [] : [list]), ...(after > 0 ? [[...owner, (emptied ? k : k + 1) + kids]] : [])]
+  return [owner, ...lists].every((p) => validAt(tr.doc, tr.registry, p))
+}
+
 /** Applies `type` to the textblocks the selection spans (after any unwrap). */
 function applyToTextblocks(tr: Transaction, call: (name: string, ...args: unknown[]) => boolean, type: string, data?: Data): boolean {
   if (type === 'codeBlock') return call('setCodeBlock')
@@ -280,7 +310,7 @@ function applyToTextblocks(tr: Transaction, call: (name: string, ...args: unknow
 /**
  * The command turning the target's blocks into `type` (with `data`), on one tr. The selection is first
  * set to the blocks' text (inside the tr: the editor's selection does not matter); a single wrapper
- * block is unwrapped by its own command (a list item or a list by its list toggle, a quote by
+ * block is unwrapped by its own command (a list item or a list by its list toggle; a nested list item by `liftIntoParentItem`; a quote by
  * `toggleBlockquote`, a toggle by `unwrapToggle`), then `type` applies: `setBlockType` for the default
  * block and headings, `wrapIn('blockquote')` (a nested quote inside a quote), the list toggles (or
  * `wrapIn` inside a list item), `wrapInToggle`, `setCodeBlock`. A list turned into another list type is
@@ -308,7 +338,11 @@ export function turnIntoCommand(type: string, data?: Data): (target: BlockMenuTa
         } else if (type !== reg.defaultBlock || !call(LIST_TOGGLES[only.type]!)) return false
       } else {
         let unwrapped: boolean
-        if (isList(parentType)) unwrapped = call(LIST_TOGGLES[parentType]!)
+        if (isList(parentType)) {
+          const list = parentOf(run[0]!)
+          // A nested item: its blocks go into the parent item (a list toggle would only make it an outer item).
+          unwrapped = list.length >= 2 && isList(typeAt(tr.doc, parentOf(parentOf(list)))) ? liftIntoParentItem(tr, run[0]!) : call(LIST_TOGGLES[parentType]!)
+        }
         else if (only.type === 'blockquote') unwrapped = call('toggleBlockquote')
         else if (only.type === 'toggle') unwrapped = call('unwrapToggle')
         else return false

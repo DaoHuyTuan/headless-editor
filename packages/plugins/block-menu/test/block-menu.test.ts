@@ -179,6 +179,28 @@ describe('turn into', () => {
     expect(shapeOf(e)).toBe('a, bulletList[listItem[x]], y, bulletList[listItem[z]]')
   })
 
+  it('a nested list item into a paragraph becomes a paragraph of the parent item (one undo step)', () => {
+    const e = setup(doc(ul(li(p('one'), ul(li(p('nested')))), li(p('two')))), sel([0, 1, 0, 0], 2))
+    const before = e.state.doc
+    expect(run(e, 'paragraph', target(e, [0, 0, 1, 0]))).toBe(true)
+    expect(shapeOf(e)).toBe('bulletList[listItem[one, nested], listItem[two]]')
+    expect(e.state.selection).toEqual(sel([0, 1, 0, 0], 2))
+    undo(e)
+    expect(e.state.doc).toEqual(before)
+  })
+
+  it('a nested item between siblings splits its list; its own children stay after it', () => {
+    const e = setup(doc(ul(li(p('one'), ul(li(p('a')), li(p('b'), el('orderedList', li(p('c')))), li(p('d')))))))
+    expect(run(e, 'paragraph', target(e, [0, 0, 1, 1]))).toBe(true)
+    expect(shapeOf(e)).toBe('bulletList[listItem[one, bulletList[listItem[a]], b, orderedList[listItem[c]], bulletList[listItem[d]]]]')
+  })
+
+  it('a nested list item into a quote: lifted into the parent item, then wrapped', () => {
+    const e = setup(doc(ul(li(p('one'), ul(li(p('nested')))))))
+    expect(run(e, 'blockquote', target(e, [0, 0, 1, 0]))).toBe(true)
+    expect(shapeOf(e)).toBe('bulletList[listItem[one, blockquote[nested]]]')
+  })
+
   it('a list item into another list type, a quote, a code block', () => {
     const e = setup(doc(ul(li(p('x')), li(p('y')))))
     expect(run(e, 'orderedList', target(e, [0, 1]))).toBe(true)

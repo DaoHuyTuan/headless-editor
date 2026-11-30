@@ -46,7 +46,7 @@ Each is a `command` item, listed only when the editor has the commands it needs,
 - **Turn into** (group `Turn into`): Text, Heading 1–3 (only with a `heading` node: `setBlockType('heading', { level })`),
   Bulleted / Numbered / To-do list, Toggle, Quote, Code block. Inside the transaction the selection is first set to the
   block's text; a wrapper block is unwrapped by its own command (a list item by its list toggle, lifting it out of its
-  list; a quote by `toggleBlockquote`; a toggle by `unwrapToggle`), then the type applies (`setBlockType`,
+  list; a nested list item's blocks go into the parent item instead, its list split around it; a quote by `toggleBlockquote`; a toggle by `unwrapToggle`), then the type applies (`setBlockType`,
   `wrapIn('blockquote')` — a quote inside a quote nests one —, the list toggles or `wrapIn` inside a list item,
   `wrapInToggle`, `setCodeBlock`). A whole list turned into another list type is converted. A run of several textblocks
   turns together (one list item per block). The selection from before is mapped back.
