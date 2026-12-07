@@ -173,9 +173,8 @@ test('keyboard: Mod-Shift-ArrowUp / ArrowDown move the caret block', async ({ pa
   expect(await shape(page)).toEqual(INITIAL)
 })
 
-test('without a block menu (?noBlockMenu=1), clicking the handle selects the block and keeps the editor focused', async ({ page }) => {
-  await openScenario(page, 'dnd', '/?noBlockMenu=1')
-  await page.evaluate(() => window.scrollTo(0, 0))
+// The Drag and drop story registers no block menu: activating the handle selects its block.
+test('without a block menu, clicking the handle selects the block and keeps the editor focused', async ({ page }) => {
   await setCaret(page, [0, 0], 0)
   const h = await hoverHandle(page, 'bh-quote')
   await expect(handle(page)).not.toHaveAttribute('aria-haspopup')
@@ -189,8 +188,10 @@ test('without a block menu (?noBlockMenu=1), clicking the handle selects the blo
   await expect(page.locator('[data-penline-block-menu]')).toHaveCount(0)
 })
 
-// The playground registers @penline/block-menu by default: a click opens its menu.
+// The Block menu story registers @penline/block-menu: a click opens its menu.
 test('clicking the handle activates it for that block: the block menu opens, the selection stays', async ({ page }) => {
+  await openScenario(page, 'blockMenu')
+  await page.evaluate(() => window.scrollTo(0, 0))
   await setCaret(page, [0, 0], 0)
   const h = await hoverHandle(page, 'bh-quote')
   await page.mouse.click(h.x, h.y)
@@ -258,4 +259,20 @@ test('Alt-F10 focuses the caret block’s handle; ArrowDown moves the block, ann
   await expect(handle(page)).toBeFocused()
   await page.keyboard.press('Escape')
   expect(await page.evaluate(() => window.editor.view!.root.contains(document.activeElement))).toBe(true)
+})
+
+test('stories other than Drag and drop and Block menu have no handle and no block-move keys', async ({ page }) => {
+  await openScenario(page, 'paragraphs')
+  await page.evaluate(() => window.scrollTo(0, 0))
+  const before = (await getDoc(page)).children.map(show)
+  expect(before.length).toBeGreaterThan(1)
+  const first = page.locator('[data-testid=editor] > *').first()
+  const b = (await first.boundingBox())!
+  await page.mouse.move(b.x + Math.min(20, b.width / 2), b.y + 4)
+  await page.mouse.move(b.x - 6, b.y + Math.min(10, b.height / 2))
+  await expect(handle(page)).toHaveCount(0)
+  await setCaret(page, [0, 0], 1)
+  await page.keyboard.press('ControlOrMeta+Shift+ArrowDown')
+  expect((await getDoc(page)).children.map(show)).toEqual(before)
+  expect(await page.evaluate(() => (window.editor.storage as Record<string, unknown>).dnd)).toBeUndefined()
 })

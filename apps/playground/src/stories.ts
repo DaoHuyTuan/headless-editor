@@ -1,4 +1,5 @@
 import type { Doc } from '@penline/core'
+import type { Extra } from './editor'
 
 export type StoryId =
   | 'empty'
@@ -33,6 +34,11 @@ export interface Story {
   content: Doc | string
   /** Which React view renders images: the default `ImageView`, or a custom view built from the image hooks only. */
   imageView?: 'default' | 'custom'
+  /**
+   * Plugins added to the base list for this story only (default none). Every other story runs without
+   * them: no drag handle, no block menu, no block-move keys.
+   */
+  extras?: readonly Extra[]
 }
 
 const unknownBlockDoc: Doc = {
@@ -393,6 +399,7 @@ export const stories: readonly Story[] = [
     description:
       'Hover a block and drag its handle to move it, into or out of lists, quotes, toggles and cells (Escape cancels); Ctrl/Cmd+Shift+ArrowUp / ArrowDown moves the caret block.',
     content: dndDoc,
+    extras: ['dnd'],
   },
   {
     id: 'blockMenu',
@@ -402,6 +409,7 @@ export const stories: readonly Story[] = [
     description:
       'Click a block’s handle (or press Alt-F10, then Enter) to open its menu: turn it into another type, duplicate or delete it; Escape closes the menu.',
     content: dndDoc,
+    extras: ['dnd', 'blockMenu'],
   },
 ]
 

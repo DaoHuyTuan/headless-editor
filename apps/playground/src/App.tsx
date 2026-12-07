@@ -11,8 +11,7 @@ import { TagSuggestion, TagView, type TagViewProps } from '@penline/tag/react'
 import { SlashMenu } from '@penline/slash-menu/react'
 import { toggleNodeViews } from '@penline/toggle/react'
 import { CodePanel } from './CodePanel'
-import { blockMenu } from '@penline/block-menu'
-import { plugins } from './editor'
+import { pluginSetOf, pluginSets, type PlaygroundEditor, type PluginSetKey } from './editor'
 import { fakeUpload, onUploadError, revokeFakeUploads } from './fake-upload'
 import { fetchTags, onCreateTag } from './fake-tags'
 import { fetchUsers } from './fake-users'
@@ -26,10 +25,6 @@ import { useStory } from './use-story'
 // (an inline object would re-render every node view of the type).
 // `?nativeToggle=1` leaves toggles to their renderHTML (`<details>` / `<summary>`, no React view).
 const nativeToggle = new URLSearchParams(window.location.search).get('nativeToggle') === '1'
-// `?noBlockMenu=1` leaves @penline/block-menu out: activating a drag handle then selects its block.
-const noBlockMenu = new URLSearchParams(window.location.search).get('noBlockMenu') === '1'
-// The same type either way: the menu adds no commands, and BlockMenu renders nothing without its storage.
-const editorPlugins = noBlockMenu ? (plugins.filter((p) => p !== blockMenu) as unknown as typeof plugins) : plugins
 const nodeViews = {
   image: PlaygroundImageView,
   button: ButtonView,
@@ -97,9 +92,37 @@ function PlaygroundTagView(props: TagViewProps) {
 
 export function App() {
   const story = useStory()
+  // Bumped when the open story is picked again: its content is reset.
+  const [reset, setReset] = useState(0)
+  const set = pluginSetOf(story.extras)
+
+  // Re-clicking the open story fires no `hashchange`, so the reset happens here.
+  const pick = (s: Story) => {
+    if (s === story) setReset((n) => n + 1)
+  }
+
+  return (
+    <div className="min-h-screen bg-neutral-50 text-neutral-900 md:flex">
+      <Sidebar current={story} onPick={pick} />
+      <main className="min-w-0 max-w-3xl flex-1 p-4">
+        <h1 className="mb-1 text-xl font-semibold">{story.title}</h1>
+        <p className="mb-3 text-sm text-neutral-600">{story.description}</p>
+        {/* Keyed by the plugin set: a story with other plugins gets a fresh editor. */}
+        <StoryEditor key={set} set={set} story={story} reset={reset} />
+      </main>
+    </div>
+  )
+}
+
+/**
+ * The editor of one plugin set, with its toolbar and popups. Stories of the same set share it: a
+ * switch only replaces the content.
+ */
+function StoryEditor({ set, story, reset }: { set: PluginSetKey; story: Story; reset: number }) {
   const [docOpen, setDocOpen] = useState(false)
-  const editor = useEditor({
-    plugins: editorPlugins,
+  // Typed against the base set: the extras add no commands the toolbar and panels call.
+  const editor: PlaygroundEditor = useEditor({
+    plugins: pluginSets[set],
     content: story.content,
     nodeViews,
     pluginOptions,
@@ -112,42 +135,32 @@ export function App() {
   // The fake uploads' URLs stay valid while this editor (its doc and history) may show them.
   useEffect(() => () => revokeFakeUploads(), [editor])
 
-  // `useEditor` already got the first story's content; later switches replace it.
-  const applied = useRef(story)
+  // `useEditor` already got the first story's content; later switches and resets replace it.
+  const applied = useRef({ story, reset })
   useEffect(() => {
-    if (story === applied.current) return
-    applied.current = story
+    if (story === applied.current.story && reset === applied.current.reset) return
+    applied.current = { story, reset }
     editor.setContent(story.content)
-  }, [editor, story]) // a story is a module-level constant, so this runs once per switch
-
-  // Re-clicking the open story fires no `hashchange`, so the reset happens here.
-  const pick = (s: Story) => {
-    if (s === story) editor.setContent(s.content)
-  }
+  }, [editor, story, reset]) // a story is a module-level constant, so this runs once per switch
 
   return (
-    <div className="min-h-screen bg-neutral-50 text-neutral-900 md:flex">
-      <Sidebar current={story} onPick={pick} />
-      <main className="min-w-0 max-w-3xl flex-1 p-4">
-        <h1 className="mb-1 text-xl font-semibold">{story.title}</h1>
-        <p className="mb-3 text-sm text-neutral-600">{story.description}</p>
-        <Toolbar editor={editor} />
-        {/* Node views render through portals inside EditorContent, so they see this context. */}
-        <ImageViewKindContext.Provider value={story.imageView ?? 'default'}>
-          <EditorContent editor={editor} className="editor min-h-50 whitespace-pre-wrap rounded border border-neutral-300 bg-white p-3 outline-none focus:border-blue-500" data-testid="editor" spellCheck={false} />
-        </ImageViewKindContext.Provider>
-        <MentionSuggestion editor={editor} classNames={suggestionClassNames} />
-        <TagSuggestion editor={editor} classNames={suggestionClassNames} />
-        <LinkPopover editor={editor} classNames={linkPopoverClassNames} />
-        <SlashMenu editor={editor} classNames={slashMenuClassNames} />
-        <DragHandle editor={editor} classNames={dragHandleClassNames} />
-        {!noBlockMenu && <BlockMenu editor={editor} classNames={blockMenuClassNames} />}
-        <details data-testid="doc-panel" className="mt-4" onToggle={(e) => setDocOpen(e.currentTarget.open)}>
-          <summary className="cursor-pointer font-semibold">Document</summary>
-          {/* Serializes on every transaction, so it only renders while open. */}
-          {docOpen && <CodePanel editor={editor} />}
-        </details>
-      </main>
-    </div>
+    <>
+      <Toolbar editor={editor} />
+      {/* Node views render through portals inside EditorContent, so they see this context. */}
+      <ImageViewKindContext.Provider value={story.imageView ?? 'default'}>
+        <EditorContent editor={editor} className="editor min-h-50 whitespace-pre-wrap rounded border border-neutral-300 bg-white p-3 outline-none focus:border-blue-500" data-testid="editor" spellCheck={false} />
+      </ImageViewKindContext.Provider>
+      <MentionSuggestion editor={editor} classNames={suggestionClassNames} />
+      <TagSuggestion editor={editor} classNames={suggestionClassNames} />
+      <LinkPopover editor={editor} classNames={linkPopoverClassNames} />
+      <SlashMenu editor={editor} classNames={slashMenuClassNames} />
+      {set !== 'base' && <DragHandle editor={editor} classNames={dragHandleClassNames} />}
+      {set === 'dnd+menu' && <BlockMenu editor={editor} classNames={blockMenuClassNames} />}
+      <details data-testid="doc-panel" className="mt-4" onToggle={(e) => setDocOpen(e.currentTarget.open)}>
+        <summary className="cursor-pointer font-semibold">Document</summary>
+        {/* Serializes on every transaction, so it only renders while open. */}
+        {docOpen && <CodePanel editor={editor} />}
+      </details>
+    </>
   )
 }
