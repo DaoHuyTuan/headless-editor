@@ -45,8 +45,10 @@ export { transformPoint, transformSelection } from './ops/transform'
 export type {
   AnyPlugin,
   AnyPluginSpec,
+  ChainedCommands,
   Command,
   CommandFactory,
+  CommandProps,
   CommandMap,
   CommandsOf,
   CommandsOfPlugin,
@@ -75,6 +77,7 @@ export type {
   StateOf,
   StorageOf,
   StorageOfPlugin,
+  TrCommands,
 } from './plugin/types'
 export type { RangeStep } from './transaction/ranges'
 export { definePlugin } from './plugin/define'
@@ -93,6 +96,8 @@ export { parseHTML } from './html/parse'
 export { Editor } from './editor'
 export type {
   BoundCommands,
+  EditorCan,
+  EditorChain,
   EditorCommands,
   EditorEvent,
   EditorEventName,
@@ -103,9 +108,23 @@ export type {
   EditorStorage,
 } from './editor'
 export type { Platform } from './keymap'
-export { findTrigger } from './suggestion'
-export type { FindTriggerOptions, TriggerMatch } from './suggestion'
-export { clearHistory, rewriteHistoryData } from './history'
+export { markInputRule } from './input-rules'
+export { normalizeUrlScheme, safeUrl, urlScheme } from './content/url'
+export type { SafeUrlOptions } from './content/url'
+export { defineSuggestion, findTrigger, getSuggestion, replaceAtTriggers } from './suggestion'
+export type {
+  AnySuggestionContext,
+  FindTriggerOptions,
+  Suggestion,
+  SuggestionConfig,
+  SuggestionContext,
+  SuggestionEntry,
+  SuggestionHandle,
+  SuggestionMeta,
+  SuggestionState,
+  TriggerMatch,
+} from './suggestion'
+export { clearHistory, historyStepId, rewriteHistoryData } from './history'
 export type { Decoration, DecorationAttrs, InlineDecoration, WidgetDecoration } from './view/decorations'
 export { DECO_ATTR, WIDGET_ATTR } from './view/decorations'
 export { IGNORE_ATTR } from './view/ignore'

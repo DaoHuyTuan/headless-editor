@@ -2,10 +2,14 @@ import type { Editor } from './editor'
 import { isNodeSelection } from './model/editable'
 import { pointEquals } from './model/path'
 import { createSelection, mainRange, single } from './model/selection'
-import type { Point, Range, SelectionRange } from './model/types'
+import { getNode } from './model/node'
+import { parentPath } from './model/path'
+import type { Data, ElementNode, Point, Range, SelectionRange } from './model/types'
 import { transformRange } from './ops/transform'
-import type { AnyPlugin, PluginContext } from './plugin/types'
-import { lockSelection } from './transaction/ranges'
+import { blockAt } from './schema/predicates'
+import type { AnyPlugin, InputRule, PluginContext } from './plugin/types'
+import { marksAt } from './transaction/marks'
+import { lockSelection, mapSince } from './transaction/ranges'
 import { textBeforeCaret } from './suggestion'
 import { fromBlockOffset } from './transaction/text'
 import { Transaction } from './transaction/transaction'
@@ -126,4 +130,61 @@ export function runInputRules(editor: RulesEditor, contextOf: ContextOf): boolea
   }
   if (shared.ops.length > 0) editor.dispatch(shared)
   return true
+}
+
+/** The point `n` characters before `from`, across the sibling texts of its parent; null when they run out or an element is in the way. */
+function charsBefore(tr: Transaction, from: Point, n: number): Point | null {
+  const parent = parentPath(from.path)
+  const siblings = (getNode(tr.doc, parent) as ElementNode).children ?? []
+  let idx = from.path[from.path.length - 1]!
+  let offset = from.offset
+  let left = n
+  for (;;) {
+    const node = siblings[idx]
+    if (!node || !('text' in node)) return null
+    if (left <= offset) return { path: [...parent, idx], offset: offset - left }
+    left -= offset
+    if (--idx < 0) return null
+    const prev = siblings[idx]
+    if (!prev || !('text' in prev)) return null
+    offset = prev.text.length
+  }
+}
+
+/**
+ * An input rule handler for markdown-style marks: `match` must match `<marker>text<marker>` ending at
+ * the caret, with `markerLength` characters per marker (`*` is 1, `~~` is 2). The handler drops both
+ * markers and adds the mark `markType` (with `data`) to the text between them, then takes the mark
+ * off the stored marks at the caret so typing goes on plain. It reads the length of the typed text
+ * from `match[0]`, so the regex must match only the markers and the text between them (a lookbehind
+ * for what may precede is fine). It returns false (the rule's tr is dropped, so nothing is deleted)
+ * when the markers are not in sibling texts of one parent, or the block does not allow the mark.
+ *
+ * ```ts
+ * { match: /(?<![*\p{L}\p{N}])\*([^*\s](?:[^*]*[^*\s])?)\*$/u, handler: markInputRule('italic', 1) }
+ * ```
+ */
+export function markInputRule(markType: string, markerLength: number, data: Data = {}): InputRule['handler'] {
+  return (_ctx, match, range, tr) => {
+    const caret = range.end
+    const matched = match[0].length
+    // Normalization would strip a mark the block does not allow, after the markers were deleted.
+    const block = blockAt(tr.doc, tr.registry, caret.path)
+    if (!block || !tr.registry.allowsMark((getNode(tr.doc, block) as ElementNode).type, markType)) return false
+    const closeStart = charsBefore(tr, caret, markerLength)
+    const openStart = charsBefore(tr, caret, matched)
+    const openEnd = charsBefore(tr, caret, matched - markerLength)
+    if (!closeStart || !openStart || !openEnd || matched <= 2 * markerLength) return false
+    // The opening marker goes first, then the text is marked, and the closing marker goes last: that
+    // deletion touches the caret, which it leaves at the marker's start, right after the marked text.
+    const from = tr.ops.length
+    if (!tr.deleteRange({ start: openStart, end: openEnd })) return false
+    const inner = mapSince(tr, { anchor: openEnd, focus: closeStart }, from)
+    if (!inner || !tr.addMark({ type: markType, data }, inner) || tr.rejected !== null) return false
+    const close = mapSince(tr, { anchor: closeStart, focus: caret }, from)
+    if (!close || !tr.deleteRange(close) || !tr.selection) return false
+    const marks = marksAt({ doc: tr.doc, selection: tr.selection, storedMarks: tr.storedMarks }, tr.registry)
+    tr.setStoredMarks(marks.filter((m) => m.type !== markType))
+    return true
+  }
 }

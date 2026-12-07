@@ -71,6 +71,25 @@ function assertSyncSchema(schema: StandardSchemaV1, pluginName: string): void {
   }
 }
 
+/**
+ * Names a node type cannot take: `doc` is the root's owner name in content checks
+ * (`contentMatch('doc')`), `text` is the text node in content expressions, and `block` and `inline`
+ * are the built-in groups. A node named one of them would silently change the schema.
+ */
+const RESERVED_NODE_NAMES = ['doc', 'text', 'block', 'inline']
+
+/**
+ * Throws when node plugin `name` takes a reserved node name, or joins a group named `text` (a
+ * content expression reads `text` as the text node, so the group could never be named).
+ */
+function assertNodeNames(name: string, group: string | readonly string[] | undefined): void {
+  if (RESERVED_NODE_NAMES.includes(name)) {
+    throw new Error(`Plugin "${name}": "${name}" is a reserved node name (${RESERVED_NODE_NAMES.join(', ')})`)
+  }
+  const groups = typeof group === 'string' ? group.split(/\s+/) : (group ?? [])
+  if (groups.includes('text')) throw new Error(`Plugin "${name}": "text" is not a valid group name (it is the text node)`)
+}
+
 export class Registry {
   /** Sorted by priority desc; ties keep registration order. */
   readonly plugins: AnyPlugin[]
@@ -103,8 +122,13 @@ export class Registry {
       this.byName.set(plugin.name, plugin)
       const { spec } = plugin
       if (spec.data) assertSyncSchema(spec.data, plugin.name)
-      if (spec.node) this.nodes.set(plugin.name, { ...spec.node, plugin })
+      if (spec.node) {
+        assertNodeNames(plugin.name, spec.node.group)
+        this.nodes.set(plugin.name, { ...spec.node, plugin })
+      }
       if (spec.mark) {
+        // `marks: '_'` on a node means every mark: a mark of that name could not be listed alone.
+        if (plugin.name === '_') throw new Error(`Plugin "_": "_" is a reserved mark name ('_' in \`marks\` means every mark)`)
         this.marks.set(plugin.name, { ...spec.mark, plugin })
         this.markRanks.set(plugin.name, this.markRanks.size)
       }
@@ -240,6 +264,11 @@ export class Registry {
   /** Registration order among mark plugins; unknown marks sort last. */
   markRank(type: string): number {
     return this.markRanks.get(type) ?? Number.MAX_SAFE_INTEGER
+  }
+
+  /** Whether the mark is inclusive (`MarkSpec.inclusive`, default true); unknown marks are. */
+  isInclusive(type: string): boolean {
+    return this.marks.get(type)?.inclusive !== false
   }
 
   /** Compiled match for an element type's content; the doc's (`block+`) for `'doc'`. Undefined for unknown types and atoms. */

@@ -23,7 +23,9 @@ const fontSize = definePlugin({
   data: z.object({ size: z.string().regex(/^\d+px$/) }),
 })
 const atom = definePlugin({ name: 'atom', node: { kind: 'block', atom: true } })
-export const registry = new Registry([testParagraph, testBold, italic, fontSize, atom])
+// A non-inclusive mark (a link), registered last: the recorded scenarios never use it.
+const lnk = definePlugin({ name: 'lnk', mark: { inclusive: false, render: () => ({ tag: 'a' }) } })
+export const registry = new Registry([testParagraph, testBold, italic, fontSize, atom, lnk])
 
 const bold: Mark = { type: 'bold', data: {} }
 const ital: Mark = { type: 'italic', data: {} }
@@ -112,6 +114,25 @@ export const scenarios: Scenario[] = [
   { name: 'marksAt with stored marks', doc: mixed, selection: caret([0, 2], 1), storedMarks: [bold], run: (tr) => marksAt(view(tr)) },
   { name: 'marksAt no selection', doc: mixed, selection: null, run: (tr) => marksAt(view(tr)) },
   { name: 'marksOfRange', doc: mixed, selection: null, run: (tr) => [marksOfRange(tr.doc, range([0, 0], 2, [0, 2], 1)), marksOfRange(tr.doc, range([0, 0], 1, [0, 0], 1))] },
+]
+
+export const lnkMark: Mark = { type: 'lnk', data: {} }
+/** `ab` + `cd` (bold, linked) + `ef`. */
+const linked = () => doc(p('ab', t('cd', bold, lnkMark), 'ef'))
+
+/**
+ * Single-range scenarios with a non-inclusive mark (`lnk`). Not recorded (the mark postdates the
+ * recording): `multi-marks.test.ts` states their expected results.
+ */
+export const nonInclusiveScenarios: Scenario[] = [
+  { name: 'marksAt the end of a link', doc: linked, selection: caret([0, 1], 2), run: (tr) => marksAt(view(tr), tr.registry) },
+  { name: 'marksAt the start of a link', doc: linked, selection: caret([0, 1], 0), run: (tr) => marksAt(view(tr), tr.registry) },
+  { name: 'marksAt the middle of a link', doc: linked, selection: caret([0, 1], 1), run: (tr) => marksAt(view(tr), tr.registry) },
+  { name: 'isMarkActive at the end and in the middle of a link', doc: linked, selection: caret([0, 1], 2), run: (tr) => [isMarkActive(view(tr), 'lnk', undefined, tr.registry), isMarkActive(view(tr), 'bold', undefined, tr.registry)] },
+  { name: 'toggleMark at the end of a link', doc: linked, selection: caret([0, 2], 0), run: (tr) => toggleMark(tr, 'italic') },
+  { name: 'removeMark at the end of a link', doc: linked, selection: caret([0, 1], 2), run: (tr) => removeMark(tr, 'bold') },
+  { name: 'toggleMark in the middle of a link', doc: linked, selection: caret([0, 1], 1), run: (tr) => toggleMark(tr, 'italic') },
+  { name: 'addMark over a link range', doc: linked, selection: span([0, 1], 0, [0, 1], 2), run: (tr) => addMark(tr, ital) },
 ]
 
 export interface Recorded {

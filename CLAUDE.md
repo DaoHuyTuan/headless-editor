@@ -27,7 +27,8 @@ Longer docs:
 - `schema/`: nested content (spec `2026-11-11-nested-content-design.md`).
   - `content-expr.ts`: `parseContentExpr` (the `content` grammar).
   - `content-match.ts`: `compileContent` builds the `ContentMatch` automaton (`matchType`, `validEnd`, `fillBefore`, `findWrapping`).
-  - `validate.ts`: `isValidDoc`, `fits`, `matchChild` (unknown types are wildcards).
+  - `predicates.ts`: the one home of the structural predicates (`isBlock`, `isContainer`, `childrenAt`, `typeAt`, `blockAt`, `blockPathOf`, `blockAncestorOfType`, `stub`); re-exported from `validate.ts`.
+  - `validate.ts`: `isValidDoc`, `fits`, `matchChild` (unknown types are wildcards), and the validity checks (`validContent`, `validAt`, `validNode`, `acceptsAppended`: content, marks and `\n`). Use these, never a local copy.
   - The registry wraps them: `contentMatch`, `isTextblock`, `allowsMark`, `allowsInline`, `isIsolating`, `createAndFill`.
 - `ops/`
   - `types.ts`: invertible ops, including `set_selection`.
@@ -40,16 +41,19 @@ Longer docs:
   - `transaction.ts`: the `Transaction` class. `apply` maps the selection through `mapSelection`, which also re-homes lost ranges.
   - `ranges.ts`: `forEachRange`, `RangeStep`, `flagSwallowed`, `mapRun`.
   - `text.ts`: text editing, following the `runStep` pattern.
-  - `marks.ts`: marks (`allHaveMark` decides toggle direction and `isActive`).
+  - `placement.ts`: where a block goes (`placeBlock`, `insertAbove(Node)`, `acceptsAt`, `fitsWith`, `defaultNodeAt`, `wrapToFit`).
+  - `marks.ts`: marks (`allHaveMark` decides toggle direction and `isActive`; `marksAtPoint` applies non-inclusive marks when given the registry).
   - `fragment.ts`: fragments, paste, inline and block inserts.
   - `structure.ts`: `wrap`, `lift`, `setBlockType`, `split`, `join` and their `can*` checks (valid or no ops).
   - `slice.ts`: `Slice`, `getSlice`, `insertSlice` (the schema fitter).
   - `touched.ts`: the ids a tr touched; normalization checks content only there.
-- `editor.ts`: `Editor` (`dispatch`, the pipeline, `bindCommands`, `can()`, `isActive`, `passesFilters`).
-- `history.ts`: undo/redo, grouping, rebase, and folding normalization ops.
+- `editor.ts`: `Editor` (`dispatch`, the pipeline, `bindCommands`, `can()`, `chain()` and `runSteps`, `joinHistory`, `isActive`, `passesFilters`).
+- `history.ts`: undo/redo, grouping, rebase, folding normalization ops, and named joins (`meta.historyJoin`, `historyStepId`).
 - `normalize.ts`: normalization rules. The content rule applies the schema at every depth (touched nodes only); rule 8 strips the marks and inline nodes a textblock does not allow; rule 11 splits inline blocks at `\n`.
 - `core-plugin.ts`: default intents (typing, paste, delete) and core commands.
+- `suggestion.ts`: `findTrigger`; `defineSuggestion` (the popup state machine behind mention, tag and slash-menu: state, keys, Enter policy, async results, per-editor arbitration), `replaceAtTriggers`, `getSuggestion`. The React side is `useSuggestionPopup` / `SuggestionPopupParts` in `packages/react/src/suggestion.tsx`.
 - `content/clipboard.ts`: clipboard parse and serialize (`parseSliceFromClipboard`; the JSON flavor carries open depths).
+- `content/url.ts`: `safeUrl` / `urlScheme` / `normalizeUrlScheme`, the one URL scheme policy (plugins never copy it).
 - `view/`: the DOM view: `renderer`, `dom-selection`, `input` (keydown, beforeinput, the WebKit delete fallback), `composition` (IME), `mutation`, `clipboard` events, `drop`, `node-select`, `decorations`.
 
 ## Invariants (do not break)

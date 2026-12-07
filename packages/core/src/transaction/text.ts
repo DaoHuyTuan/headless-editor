@@ -8,8 +8,30 @@ import { applyOp } from '../ops/apply'
 import { transformPath } from '../ops/transform'
 import type { Operation } from '../ops/types'
 import type { Registry } from '../plugin/registry'
-import { bannedMarks, fits, hasNewline, missingContent, repeatedTypes } from '../schema/validate'
+import {
+  acceptsAppended,
+  blockPathOf,
+  childrenAt,
+  fits,
+  missingContent,
+  stub,
+  typeAt,
+  validAt,
+} from '../schema/validate'
 import { marksAtTr, marksOfRange } from './marks'
+import {
+  acceptsAt,
+  caretAfterNode,
+  defaultNodeAt,
+  firstTextPath,
+  fitsWith,
+  insertAboveNode,
+  insertDefaultNode,
+  isEmptyBlock,
+  placeBlock,
+  withText,
+  wrapToFit,
+} from './placement'
 import { currentRange, flagSwallowed, forEachRange, inForEachRange, mapSince, setCurrentRange } from './ranges'
 import { liftStep, split } from './structure'
 import { Transaction } from './transaction'
@@ -33,7 +55,7 @@ function asSelectionRange(at: SelectionRange | Range): SelectionRange {
   return 'anchor' in at ? at : { anchor: at.start, focus: at.end }
 }
 
-function caret(point: Point): SelectionRange {
+export function caret(point: Point): SelectionRange {
   return { anchor: point, focus: point }
 }
 
@@ -132,16 +154,6 @@ function textAt(tr: Transaction, path: Path): TextNode {
   return n as TextNode
 }
 
-/** Path of the nearest block-level element containing `path` (unknown element types count as blocks). */
-export function blockPathOf(tr: Transaction, path: Path): Path {
-  for (let depth = path.length - 1; depth >= 1; depth--) {
-    const p = path.slice(0, depth)
-    const node = getNode(tr.doc, p)
-    if (isElement(node) && tr.registry.node(node.type)?.kind !== 'inline') return p
-  }
-  throw new Error(`No block contains [${path}]`)
-}
-
 /**
  * Every editable text of the element at `blockPath`, with absolute paths, in document order (none
  * for an opaque element: unknown types and atoms).
@@ -206,7 +218,7 @@ function inlineOpaqueBetween(tr: DocEditor, start: Point, end: Point): Path[] {
  * text leaf and the start of the next).
  */
 function hasContentBetween(tr: Transaction, a: Point, b: Point): boolean {
-  if (!pathEquals(blockPathOf(tr, a.path), blockPathOf(tr, b.path))) return true
+  if (!pathEquals(blockPathOf(tr.doc, tr.registry, a.path), blockPathOf(tr.doc, tr.registry, b.path))) return true
   for (const [t, p] of editableTextEntries(tr.doc, tr.registry, { start: a, end: b })) {
     const from = pathEquals(p, a.path) ? a.offset : 0
     const to = pathEquals(p, b.path) ? b.offset : t.text.length
@@ -281,11 +293,11 @@ function edgeBlockOf(tr: Transaction, path: Path): Path {
     if (!isElement(node)) break
     if (isOpaque(node, tr.registry)) {
       // Inline: the block around it (`blockPathOf` would take an unknown type itself for a block).
-      return isInlineOpaque(tr, node, parentType) ? blockPathOf(tr, p) : p
+      return isInlineOpaque(tr, node, parentType) ? blockPathOf(tr.doc, tr.registry, p) : p
     }
     parentType = node.type
   }
-  return blockPathOf(tr, path)
+  return blockPathOf(tr.doc, tr.registry, path)
 }
 
 /**
@@ -371,7 +383,7 @@ export function deleteRangeStep(tr: Transaction, range: Range): Point | null {
     const d = siblings ? new Draft(tr.registry, tr.doc) : null
     const checked = d ? [d.watch(parent), d.watch(startBlock)] : []
     const at = d ? siblingDelete(d, start, end, startBlock, endBlock, startOpaque, endOpaque) : null
-    if (d && checked.every((i) => !d.at(i) || validAt(d, d.at(i)!))) {
+    if (d && checked.every((i) => !d.at(i) || validAt(d.doc, d.registry, d.at(i)!))) {
       for (const op of d.ops) tr.apply(op)
       startAt = at ?? startAt
     } else {
@@ -476,15 +488,6 @@ class Draft implements DocEditor {
   }
 }
 
-function childrenOf(doc: DeepReadonly<Doc>, path: Path): readonly DeepReadonly<Node>[] {
-  if (path.length === 0) return doc.children
-  return (getNode(doc, path) as DeepReadonly<ElementNode>).children ?? []
-}
-
-function typeOf(doc: DeepReadonly<Doc>, path: Path): string {
-  return path.length === 0 ? 'doc' : (getNode(doc, path) as DeepReadonly<ElementNode>).type
-}
-
 const onlyIsolating = new WeakMap<Registry, Map<string, boolean>>()
 
 /**
@@ -541,7 +544,7 @@ function emptyKept(d: Draft, path: Path): void {
 
 /** Removes the node at `path`, covered whole; in a node holding only isolating nodes, it is emptied instead. */
 function removeCovered(d: Draft, path: Path): void {
-  if (holdsOnlyIsolating(d.registry, typeOf(d.doc, parentPath(path)))) emptyKept(d, path)
+  if (holdsOnlyIsolating(d.registry, typeAt(d.doc, parentPath(path)))) emptyKept(d, path)
   else d.removeNode(path)
 }
 
@@ -552,21 +555,21 @@ function removeCovered(d: Draft, path: Path): void {
  * removed node (null when nothing was removed).
  */
 function pruneEmpty(t: DocEditor, path: Path | null): Path | null {
-  if (!path || path.length === 0 || childrenOf(t.doc, path).length > 0) return null
+  if (!path || path.length === 0 || childrenAt(t.doc, path).length > 0) return null
   const { registry } = t
   let top = path
   while (top.length > 1) {
     const up = parentPath(top)
-    if (registry.isIsolating(typeOf(t.doc, up)) || childrenOf(t.doc, up).length !== 1) break
+    if (registry.isIsolating(typeAt(t.doc, up)) || childrenAt(t.doc, up).length !== 1) break
     top = up
   }
   // Each node of the chain holds only the next one, at index 0.
   for (let p = top; p.length <= path.length; p = [...p, 0]) {
-    if (registry.isIsolating(typeOf(t.doc, p))) continue
+    if (registry.isIsolating(typeAt(t.doc, p))) continue
     const parent = parentPath(p)
-    const siblings = childrenOf(t.doc, parent)
+    const siblings = childrenAt(t.doc, parent)
     const i = p[p.length - 1]!
-    if (fits(registry, typeOf(t.doc, parent), [...siblings.slice(0, i), ...siblings.slice(i + 1)])) {
+    if (fits(registry, typeAt(t.doc, parent), [...siblings.slice(0, i), ...siblings.slice(i + 1)])) {
       t.removeNode(p)
       return p
     }
@@ -583,21 +586,8 @@ function pruneEmpty(t: DocEditor, path: Path | null): Path | null {
  * was). Nothing when it is valid or cannot be completed.
  */
 function fillMissing(d: Draft, path: Path): void {
-  const fill = missingContent(d.registry, typeOf(d.doc, path), childrenOf(d.doc, path))
+  const fill = missingContent(d.registry, typeAt(d.doc, path), childrenAt(d.doc, path))
   fill?.nodes.forEach((node, k) => d.apply({ type: 'insert_node', path: [...path, fill.at + k], node }))
-}
-
-/** Whether the element (or doc) at `path` holds valid content: its content match, the marks and `\n` of its texts. */
-function validAt(d: Draft, path: Path): boolean {
-  const { registry } = d
-  const owner = typeOf(d.doc, path)
-  if (!registry.contentMatch(owner)) return true // unknown or atom: opaque
-  const kids = childrenOf(d.doc, path)
-  return (
-    fits(registry, owner, kids) &&
-    !bannedMarks(registry, owner, kids) &&
-    (registry.isTextOnly(owner) || !hasNewline(kids))
-  )
 }
 
 /** Whether textblock `a` can take the children of textblock `b` (content, marks and `\n`). */
@@ -605,12 +595,7 @@ function joinsInto(registry: Registry, doc: DeepReadonly<Doc>, a: Path, b: Path)
   const left = getNode(doc, a) as DeepReadonly<ElementNode>
   const right = getNode(doc, b) as DeepReadonly<ElementNode>
   if (!registry.isTextblock(left.type) || !registry.isTextblock(right.type)) return false
-  const moved = right.children ?? []
-  return (
-    fits(registry, left.type, [...(left.children ?? []), ...moved]) &&
-    !bannedMarks(registry, left.type, moved) &&
-    (registry.isTextOnly(left.type) || !hasNewline(moved))
-  )
+  return acceptsAppended(registry, left.type, left.children ?? [], right.children ?? [])
 }
 
 /**
@@ -633,12 +618,12 @@ function fallbackDelete(
   const parents = [d.watch(parentPath(a)), d.watch(parentPath(b))]
   removeTextBetween(d, start, end)
   const textOps = d.ops.length
-  if (!edges.every((i) => validAt(d, d.at(i)!))) return null
+  if (!edges.every((i) => validAt(d.doc, d.registry, d.at(i)!))) return null
   if (bOpaque && !isAncestorPath(b, a)) d.removeNode(d.at(edges[1]!)!)
   if (aOpaque && !isAncestorPath(a, b)) d.removeNode(d.at(edges[0]!)!)
   const valid = parents.every((i) => {
     const p = d.at(i)
-    return !p || validAt(d, p)
+    return !p || validAt(d.doc, d.registry, p)
   })
   return valid ? d.ops : d.ops.slice(0, textOps)
 }
@@ -676,7 +661,7 @@ function planNestedDelete(
   const ca = a.slice(0, c)
   /** The ancestors of `edge` below the common ancestor, outermost first. */
   const chain = (edge: Path) => edge.slice(c + 1).map((_, k) => edge.slice(0, c + 1 + k))
-  const isolated = [...chain(a), ...chain(b)].some((p) => registry.isIsolating(typeOf(d.doc, p)))
+  const isolated = [...chain(a), ...chain(b)].some((p) => registry.isIsolating(typeAt(d.doc, p)))
   const cut = [...chain(a), ...chain(b)].map((p) => d.watch(p))
   const checked = [d.watch(ca), d.watch(a), ...cut]
   const wb = d.watch(b)
@@ -692,7 +677,7 @@ function planNestedDelete(
   for (let i = d.at(wb)![c]! - 1; i > a[c]!; i--) removeCovered(d, [...ca, i])
   for (let k = a.length - 1; k > c; k--) {
     const parent = a.slice(0, k)
-    for (let i = childrenOf(d.doc, parent).length - 1; i > a[k]!; i--) removeCovered(d, [...parent, i])
+    for (let i = childrenAt(d.doc, parent).length - 1; i > a[k]!; i--) removeCovered(d, [...parent, i])
   }
 
   let startAt = a
@@ -707,7 +692,7 @@ function planNestedDelete(
     d.apply({
       type: 'merge_node',
       path: at,
-      position: childrenOf(d.doc, a).length,
+      position: childrenAt(d.doc, a).length,
       properties: { id: node.id, type: node.type, data: node.data as Data },
     })
     pruneEmpty(d, d.at(bParent))
@@ -723,273 +708,9 @@ function planNestedDelete(
   for (const p of deepestFirst) fillMissing(d, p)
   for (const i of checked) {
     const p = d.at(i)
-    if (p && !validAt(d, p)) return null
+    if (p && !validAt(d.doc, d.registry, p)) return null
   }
   return { ops: d.ops, startAt }
-}
-
-// ---- placing blocks (spec §5.3) ----
-
-/** A stand-in element of `type`, for content checks that only read types. */
-function stub(type: string): ElementNode {
-  return { id: '', type, data: {}, children: [] }
-}
-
-/** Whether the element holds nothing but empty texts. */
-function isEmptyBlock(node: DeepReadonly<ElementNode>): boolean {
-  return (node.children ?? []).every((c) => isText(c) && c.text === '')
-}
-
-/** Path (relative to `node`) of its first text leaf, depth first; null when it has none. */
-function firstTextPath(node: DeepReadonly<Node>): Path | null {
-  if (isText(node)) return []
-  const kids = node.children ?? []
-  for (let i = 0; i < kids.length; i++) {
-    const inner = firstTextPath(kids[i]!)
-    if (inner) return [i, ...inner]
-  }
-  return null
-}
-
-/**
- * Whether the element (or doc) at `parent` would hold valid content with its children
- * `[index, index + removed)` replaced by `nodes`. Also true when it has no content match (opaque)
- * or its content is not valid already, so documents the schema does not describe keep today's edits.
- */
-function acceptsAt(tr: Transaction, parent: Path, index: number, removed: number, nodes: readonly Node[]): boolean {
-  const { registry } = tr
-  const type = typeOf(tr.doc, parent)
-  const match = registry.contentMatch(type)
-  if (!match) return true
-  // Content repeating one set of types (the doc's `block+`): nodes of that set keep valid content
-  // valid wherever they go, and invalid content is accepted anyway, so the children need no
-  // reading. Keeps a split or an insert at the root of a large flat doc O(1).
-  const repeated = repeatedTypes(match)
-  const kids = childrenOf(tr.doc, parent)
-  if (
-    repeated &&
-    (match.validEnd || kids.length - removed + nodes.length > 0) &&
-    nodes.every((n) => (isText(n) ? repeated.has('text') : !registry.node(n.type) || repeated.has(n.type)))
-  )
-    return true
-  if (!fits(registry, type, kids)) return true
-  return fitsWith(tr, parent, index, removed, nodes)
-}
-
-/** `acceptsAt` without its leniency: the content match of the element at `parent` must hold the result. */
-function fitsWith(tr: Transaction, parent: Path, index: number, removed: number, nodes: readonly Node[]): boolean {
-  const type = typeOf(tr.doc, parent)
-  if (!tr.registry.contentMatch(type)) return false
-  const kids = childrenOf(tr.doc, parent)
-  return fits(tr.registry, type, [...kids.slice(0, index), ...nodes, ...kids.slice(index + removed)])
-}
-
-/**
- * `insertBlockNode` above the caret's parent (see there): `node` goes next to the child of the
- * nearest ancestor accepting it that holds the caret, before or after it when the caret is at its
- * very start or end, else between its halves once it is split at `point`. An empty textblock is
- * never split with its ancestors (it would leave an empty copy behind): only the levels where it
- * is at a very start or end are tried. Ancestors above an isolating node are not tried. Returns
- * where `node` went, null when no ancestor accepts it (no ops), or false when `node` was rejected.
- */
-function insertAbove(
-  tr: Transaction,
-  node: ElementNode,
-  point: Point,
-  blockPath: Path,
-  atBlockStart: boolean,
-  atBlockEnd: boolean,
-): Path | null | false {
-  const depth = blockPath.length
-  const empty = atBlockStart && atBlockEnd
-  for (let k = depth - 1; k >= 1; k--) {
-    const child = blockPath.slice(0, k)
-    if (tr.registry.isIsolating(typeOf(tr.doc, child))) return null
-    const ancestor = parentPath(child)
-    const i = child[k - 1]!
-    const below = blockPath.slice(k)
-    const atStart = atBlockStart && below.every((j) => j === 0)
-    const atEnd = atBlockEnd && below.every((j, n) => j === childrenOf(tr.doc, blockPath.slice(0, k + n)).length - 1)
-    let at: Path
-    if (atStart || atEnd) {
-      at = [...ancestor, atEnd ? i + 1 : i]
-      if (!fitsWith(tr, ancestor, at[at.length - 1]!, 0, [node])) continue
-    } else {
-      if (empty || !fitsWith(tr, ancestor, i + 1, 0, [node, stub(typeOf(tr.doc, child))])) continue
-      // The textblock and its ancestors up to `child` are split at the caret (no ops when not valid).
-      if (!split(tr, point, depth - k + 1)) continue
-      at = [...ancestor, i + 1]
-    }
-    tr.insertNode(at, node)
-    return tr.rejected !== null ? false : at
-  }
-  return null
-}
-
-/**
- * `replaceSelectedNode({ node })` above the selected node's parent: the node at `path` is removed
- * and `node` goes next to the child of the nearest ancestor accepting it that holds `path`, as
- * `insertAbove` places it at a caret: before or after that child when `path` is at its very start
- * or end, else between its halves once the elements from the selected node's parent up to that
- * child are split where the selected node was. Everything is checked first (the parent stays
- * valid without the selected node, each half matches its content); ancestors above an isolating
- * node are not tried. Returns where `node` went, null when no ancestor accepts it (no ops), or
- * false when `node` was rejected.
- */
-function insertAboveNode(tr: Transaction, node: ElementNode, path: Path): Path | null | false {
-  const { registry } = tr
-  const parent = parentPath(path)
-  const index = path[path.length - 1]!
-  if (!fitsWith(tr, parent, index, 1, [])) return null
-  for (let k = path.length - 1; k >= 1; k--) {
-    const child = path.slice(0, k)
-    if (registry.isIsolating(typeOf(tr.doc, child))) return null
-    const ancestor = parentPath(child)
-    const i = child[k - 1]!
-    const below = path.slice(k)
-    const atStart = below.every((j) => j === 0)
-    const atEnd = below.every((j, n) => j === childrenOf(tr.doc, path.slice(0, k + n)).length - 1)
-    if (atStart || atEnd) {
-      const at = [...ancestor, atEnd ? i + 1 : i]
-      if (!fitsWith(tr, ancestor, at[at.length - 1]!, 0, [node])) continue
-      tr.insertNode(at, node)
-      if (tr.rejected !== null) return false
-      // Inserted before `child`, the selected node moved one place along with it.
-      tr.removeNode(atEnd ? path : [...ancestor, i + 1, ...below])
-      return at
-    }
-    if (!fitsWith(tr, ancestor, i + 1, 0, [node, stub(typeOf(tr.doc, child))])) continue
-    // The halves of each element split, from the selected node's parent up to `child`.
-    let valid = true
-    for (let level = path.length - 1; level >= k && valid; level--) {
-      const owner = path.slice(0, level)
-      const type = typeOf(tr.doc, owner)
-      const kids = childrenOf(tr.doc, owner)
-      const c = path[level]!
-      const [left, right] =
-        level === path.length - 1
-          ? [kids.slice(0, c), kids.slice(c + 1)]
-          : [kids.slice(0, c + 1), [stub(typeOf(tr.doc, path.slice(0, level + 1))), ...kids.slice(c + 1)]]
-      valid =
-        !!registry.contentMatch(type) &&
-        !registry.isIsolating(type) &&
-        left.length > 0 &&
-        right.length > 0 &&
-        fits(registry, type, left) &&
-        fits(registry, type, right)
-    }
-    if (!valid) continue
-    tr.removeNode(path)
-    for (let level = path.length - 1; level >= k; level--) {
-      const owner = path.slice(0, level)
-      const el = getNode(tr.doc, owner) as DeepReadonly<ElementNode>
-      const position = level === path.length - 1 ? index : path[level]! + 1
-      tr.apply({ type: 'split_node', path: owner, position, properties: { id: createId(), type: el.type, data: el.data as Data } })
-    }
-    const at = [...ancestor, i + 1]
-    tr.insertNode(at, node)
-    return tr.rejected !== null ? false : at
-  }
-  return null
-}
-
-/**
- * The node the code creates at child `index` of the element (or doc) at `parent` (replacing
- * `removed` children there): `createAndFill` of the default type of that position (the first
- * auto-creatable type its content match expects there), else of the next type it expects, that
- * keeps the parent's content valid and holds a text (a textblock only, with `textblock`). Without
- * a content match there, or such a type, the default block (as in a flat doc, where both are it).
- */
-function defaultNodeAt(tr: Transaction, parent: Path, index: number, removed = 0, textblock = false): ElementNode {
-  const { registry } = tr
-  const match = registry.contentMatch(typeOf(tr.doc, parent))
-  const kids = childrenOf(tr.doc, parent)
-  const known = (t: string) => t === 'text' || !!registry.node(t)
-  const state = match?.matchTypes(
-    kids.slice(0, index).map((k) => (isText(k) ? 'text' : k.type)),
-    known,
-  )
-  if (state) {
-    const types = new Set([...(state.defaultType ? [state.defaultType] : []), ...state.edges.map((e) => e.type)])
-    for (const type of types) {
-      if (type === 'text' || (textblock && !registry.isTextblock(type))) continue
-      if (!acceptsAt(tr, parent, index, removed, [stub(type)])) continue
-      const node = registry.createAndFill(type)
-      if (node && firstTextPath(node)) return node
-    }
-  }
-  return registry.createAndFill(registry.defaultBlock)!
-}
-
-/** `node` (an element created by the code, not shared) with its first text set to `text` and `marks`. */
-function withText(node: ElementNode, text: string, marks: Mark[]): ElementNode {
-  const path = firstTextPath(node)
-  if (!path) return node
-  let parent = node
-  for (const i of path.slice(0, -1)) parent = parent.children![i] as ElementNode
-  parent.children![path[path.length - 1]!] = { text, marks }
-  return node
-}
-
-/** Inserts the default node of the position `at` (`defaultNodeAt`) there and returns the start of its first text. */
-function insertDefaultNode(tr: Transaction, at: Path): Point {
-  const node = defaultNodeAt(tr, parentPath(at), at[at.length - 1]!)
-  tr.insertNode(at, node)
-  return { path: [...at, ...firstTextPath(node)!], offset: 0 }
-}
-
-/**
- * `node` wrapped into the containers the content match of the element (or doc) at `parent` needs
- * to hold it at child `index` (`findWrapping`; replacing `removed` children), each completed with
- * what its content lacks after the inner one (`createAndFill`), when the parent then stays valid.
- * Null when there is no such wrapping (or `node` fits there already).
- */
-function wrapToFit(tr: Transaction, parent: Path, index: number, removed: number, node: ElementNode): ElementNode | null {
-  const { registry } = tr
-  const match = registry.contentMatch(typeOf(tr.doc, parent))
-  if (!match) return null
-  const known = (t: string) => t === 'text' || !!registry.node(t)
-  const kids = childrenOf(tr.doc, parent)
-  const state = match.matchTypes(
-    kids.slice(0, index).map((k) => (isText(k) ? 'text' : k.type)),
-    known,
-  )
-  const chain = state?.findWrapping(node.type)
-  if (!chain || chain.length === 0) return null
-  let inner: ElementNode = node
-  for (let k = chain.length - 1; k >= 0; k--) {
-    const type = chain[k]!
-    const result = registry.validateData(type, {})
-    const rest = registry.contentMatch(type)?.matchTypes([inner.type], known)?.fillBefore([], true, known)
-    if (!result.ok || !rest) return null
-    const children: Node[] = [inner]
-    for (const t of rest) {
-      const filled = t === 'text' ? { text: '', marks: [] } : registry.createAndFill(t)
-      if (!filled) return null
-      children.push(filled)
-    }
-    inner = { id: createId(), type, data: result.data, children }
-  }
-  return acceptsAt(tr, parent, index, removed, [inner]) ? inner : null
-}
-
-/**
- * The start of the first editable text after the node at `path` (texts inside it excluded); when
- * none follows, or a block-level node is directly followed by an opaque block (the caret would skip
- * past it), the default node of the position right after the node is inserted there and its start
- * returned.
- */
-function caretAfterNode(tr: Transaction, path: Path): Point {
-  const node = getNode(tr.doc, path)
-  const blockLevel = isElement(node) && tr.registry.node(node.type)?.kind !== 'inline'
-  const parent = parentPath(path)
-  const siblings = parent.length === 0 ? tr.doc.children : ((getNode(tr.doc, parent) as ElementNode).children ?? [])
-  const next = siblings[path[path.length - 1]! + 1]
-  if (blockLevel && next && isElement(next) && isOpaque(next, tr.registry)) return insertDefaultNode(tr, nextPath(path))
-  for (const [, p] of editableTextEntries(tr.doc, tr.registry)) {
-    if (comparePath(p, path) > 0) return { path: p, offset: 0 }
-  }
-  return insertDefaultNode(tr, nextPath(path))
 }
 
 /** What to do with a node-selected element (see `replaceSelectedNode`). */
@@ -1095,67 +816,6 @@ export function insertBlockNodeStep(tr: Transaction, node: ElementNode, sel: Sel
   return replayIds(ids, () => placeBlock(tr, node, deleteRangeStep(tr, range) ?? range.start))
 }
 
-/** `insertBlockNodeStep` at a caret `point` (see `insertBlockNode`): false, with no ops, when `node` fits nowhere. */
-function placeBlock(tr: Transaction, node: ElementNode, point: Point): StepResult {
-  const blockPath = blockPathOf(tr, point.path)
-  const blockNode = getNode(tr.doc, blockPath) as ElementNode
-  const block = readBlock(tr, blockPath)
-  const offset = toBlockOffset(block, point)
-  const empty = isEmptyBlock(blockNode)
-  const parent = parentPath(blockPath)
-  const index = blockPath[blockPath.length - 1]!
-  type Where = 'replace' | 'before' | 'after' | 'split'
-  const slot = (where: Where) =>
-    where === 'replace'
-      ? { index, removed: 1, kids: [] }
-      : where === 'before'
-        ? { index, removed: 0, kids: [] }
-        : where === 'after'
-          ? { index: index + 1, removed: 0, kids: [] }
-          : { index: index + 1, removed: 0, kids: [stub(blockNode.type)] }
-  // Where it may go in the block's parent: in place of an empty block (else after it, else before
-  // it), before the block, after it, or between its halves.
-  const options: Where[] = empty
-    ? ['replace', 'after', 'before']
-    : offset === 0
-      ? ['before']
-      : offset === block.text.length
-        ? ['after']
-        : ['split']
-  let where = options.find((w) => {
-    const s = slot(w)
-    return acceptsAt(tr, parent, s.index, s.removed, [node, ...s.kids])
-  })
-  if (!where) {
-    const above = insertAbove(tr, node, point, blockPath, offset === 0, offset === block.text.length)
-    if (above === false) return false
-    if (above) return caret(caretAfterNode(tr, above))
-    where = options[0]!
-    const s = slot(where)
-    const wrapped = wrapToFit(tr, parent, s.index, s.removed, node)
-    if (!wrapped || (s.kids.length > 0 && !acceptsAt(tr, parent, s.index, 0, [wrapped, ...s.kids]))) return false
-    node = wrapped
-  }
-  let at: Path
-  if (where === 'replace') {
-    tr.insertNode(blockPath, node)
-    if (tr.rejected !== null) return false
-    tr.removeNode(nextPath(blockPath))
-    return caret(caretAfterNode(tr, blockPath))
-  }
-  if (where === 'before') {
-    at = blockPath
-  } else if (where === 'after') {
-    at = nextPath(blockPath)
-  } else {
-    splitBlockAt(tr, point, blockPath, { id: createId(), type: blockNode.type, data: blockNode.data })
-    at = nextPath(blockPath)
-  }
-  tr.insertNode(at, node)
-  if (tr.rejected !== null) return false
-  return caret(caretAfterNode(tr, at))
-}
-
 /**
  * Deletes every selection range (or only `at`, see `runStep`), then inserts `text` with the insertion
  * marks; each caret ends after its insert. Without `at`, a selected node is replaced.
@@ -1202,7 +862,7 @@ export interface BlockText {
   text: string
 }
 
-function readBlock(tr: Transaction, blockPath: Path): BlockText {
+export function readBlock(tr: Transaction, blockPath: Path): BlockText {
   const texts = blockTexts(tr, blockPath)
   return { texts, text: texts.map(([t]) => t.text).join('') }
 }
@@ -1297,8 +957,8 @@ function edgeTarget(
   for (;;) {
     const parent = parentPath(path)
     const i = path[path.length - 1]!
-    if (backward ? i > 0 : i < childrenOf(tr.doc, parent).length - 1) break
-    if (parent.length === 0 || registry.isIsolating(typeOf(tr.doc, parent))) return null
+    if (backward ? i > 0 : i < childrenAt(tr.doc, parent).length - 1) break
+    if (parent.length === 0 || registry.isIsolating(typeAt(tr.doc, parent))) return null
     path = parent
   }
   let next = [...parentPath(path), path[path.length - 1]! + (backward ? -1 : 1)]
@@ -1387,7 +1047,7 @@ function deleteDirectionStep(
   }
   if (!pointEquals(range.anchor, range.focus)) return deleted(toRange(range))
   const point = range.anchor
-  const blockPath = blockPathOf(tr, point.path)
+  const blockPath = blockPathOf(tr.doc, tr.registry, point.path)
   // Characters and words stay within the run: an inline atom next to the caret is removed whole
   // (its neighbour texts keep the caret: the range is mapped through the removal). A word deletion
   // removes it too, alone: an atom is one unit with no word inside to stop at (it is not selected
@@ -1478,7 +1138,7 @@ function splitBlockStep(tr: Transaction, range: Range): StepResult {
   const collapsed = comparePoint(range.start, range.end) === 0
   const deleted = deleteRangeStep(tr, range)
   const point = deleted ?? range.start
-  const blockPath = blockPathOf(tr, point.path)
+  const blockPath = blockPathOf(tr.doc, tr.registry, point.path)
   const blockNode = getNode(tr.doc, blockPath) as ElementNode
   // An empty textblock in a (non-isolating) container is lifted out of it, when that is valid.
   if (collapsed && blockPath.length > 1 && isEmptyBlock(blockNode)) {

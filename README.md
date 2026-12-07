@@ -183,10 +183,23 @@ In JSON, an element whose `type` no plugin knows is kept as an opaque, non-edita
 |---|---|---|
 | `@penline/paragraph` | the default block | – |
 | `@penline/bold` | bold mark, `Mod-b` | – |
+| `@penline/italic` | italic mark (`<em>`), `Mod-i`, `*text*` / `_text_` input rules | – |
+| `@penline/strike` | strikethrough mark (`<s>`), `Mod-Shift-s`, `~~text~~` input rule | – |
 | `@penline/font-size` | font-size mark | – |
+| `@penline/link` | link mark with safe hrefs: `setLink` / `unsetLink` / `toggleLink`, autolink on typing and paste, `Mod-k` | `@penline/link/react` (popover) |
 | `@penline/image` | image block: upload with preview, resize, alt text, safe `src` policy | `@penline/image/react` |
 | `@penline/mention` | `@` mentions with an async suggestion popup | `@penline/mention/react` |
 | `@penline/code-block` | code block with highlight.js highlighting, Tab indent, triple-Enter exit | `@penline/code-block/react` |
+| `@penline/blockquote` | quote container of blocks: `toggleBlockquote`, `Mod-Shift-b`, `> ` input rule | – |
+| `@penline/table` | tables: rows, cells, header cells, row/column commands, Tab between cells | – |
+| `@penline/toggle` | collapsible block (summary and body, `<details>`), `>> ` input rule | `@penline/toggle/react` |
+| `@penline/divider` | horizontal rule block: `insertDivider`, `---` / `***` / `___` input rules | – |
+| `@penline/button` | button block (label, safe link, variant): `insertButton`, `updateButton`, inline editor view | `@penline/button/react` |
+| `@penline/tag` | `#label` tags with an async suggestion popup, "Create #query", safe colors | `@penline/tag/react` |
+| `@penline/list` | bullet, ordered and task lists: nesting with Tab / Shift-Tab, Enter and Backspace in items, `- ` / `1. ` / `[ ] ` input rules | `@penline/list/react` (task item) |
+| `@penline/slash-menu` | `/` command menu: filtering, groups, keyboard, `defaultSlashItems` for the editor's commands | `@penline/slash-menu/react` |
+| `@penline/dnd` | drag handle: drag and drop of blocks at any depth, `Mod-Shift-ArrowUp` / `Mod-Shift-ArrowDown` moves, an activation hook for block menus | `@penline/dnd/react` |
+| `@penline/block-menu` | block menu on the handle: turn into (text, lists, toggle, quote, code block), duplicate, delete; customizable items | `@penline/block-menu/react` |
 
 Undo and redo (`Mod-z`, `Mod-Shift-z`) are built in. Pass `history: false` to turn them off.
 

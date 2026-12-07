@@ -93,3 +93,36 @@ describe('definePlugin', () => {
     expect(e.configure({ s: 'y' }).spec).toMatchObject({ priority: 7, options: { n: 1, s: 'y' } })
   })
 })
+
+describe('Registry: reserved names', () => {
+  it.each(['doc', 'text', 'block', 'inline'])('rejects a node plugin named "%s", naming the plugin', (name) => {
+    const node = definePlugin({ name, node: { kind: 'block' } })
+    expect(() => new Registry([p, node])).toThrow(
+      `Plugin "${name}": "${name}" is a reserved node name (doc, text, block, inline)`,
+    )
+  })
+
+  it('rejects an inline node plugin with a reserved name too', () => {
+    const node = definePlugin({ name: 'inline', node: { kind: 'inline', atom: true } })
+    expect(() => new Registry([p, node])).toThrow('Plugin "inline": "inline" is a reserved node name')
+  })
+
+  it('rejects a node in a group named "text" (a content expression reads `text` as the text node)', () => {
+    const node = definePlugin({ name: 'emoji', node: { kind: 'inline', atom: true, group: 'inline text' } })
+    expect(() => new Registry([p, node])).toThrow('Plugin "emoji": "text" is not a valid group name')
+  })
+
+  it('rejects a mark named "_" (`marks: "_"` means every mark)', () => {
+    const mark = definePlugin({ name: '_', mark: { render: () => ({ tag: 'span' }) } })
+    expect(() => new Registry([p, mark])).toThrow('Plugin "_": "_" is a reserved mark name')
+  })
+
+  it('accepts marks named like the reserved node names: marks are not in content expressions', () => {
+    const marks = ['doc', 'text', 'block', 'inline'].map((name) =>
+      definePlugin({ name, mark: { render: () => ({ tag: 'span' }) } }),
+    )
+    const r = new Registry([p, ...marks])
+    expect(r.mark('block')).toBeDefined()
+    expect(r.allowsMark('paragraph', 'text')).toBe(true)
+  })
+})

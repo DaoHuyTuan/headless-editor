@@ -11,7 +11,7 @@ import type { Command, InputIntent } from './plugin/types'
 import { insertFragment, type Fragment } from './transaction/fragment'
 import { addMark, removeMark, toggleMark } from './transaction/marks'
 import { FRAGMENT_MIME, parseRichSlice, parseSliceFromClipboard, transformPastedSlice } from './content/clipboard'
-import { insertSlice } from './transaction/slice'
+import { insertSlice, type Slice } from './transaction/slice'
 import type { Transaction } from './transaction/transaction'
 import { deleteBackward, deleteForward, deleteRange, insertText, selectAll, splitBlock, type DeleteUnit } from './transaction/text'
 
@@ -109,7 +109,10 @@ function transferTarget(intent: InputIntent, sel: Selection | null): SelectionRa
  * Default paste / drop: parses the `dataTransfer` flavors (json, html, text) and inserts the
  * fragment (see `transferTarget`): a paste at every selection range, a drop only at its drop point,
  * the selection collapsing to that one range. A transfer without usable content is still consumed,
- * so the browser never inserts anything itself.
+ * so the browser never inserts anything itself. Content that fits nowhere at the target is never
+ * inserted in part: a rich slice falls back to the plain-text flavor (one target), and when nothing
+ * can be inserted the result is false (no ops), so the caller of `handleIntent` can tell. The
+ * fallback parses the text flavor anew, so `transformPasted` runs a second time (on plain text).
  */
 function insertTransfer(intent: InputIntent, editor: Editor): boolean {
   const transfer = intent.dataTransfer
@@ -147,21 +150,32 @@ function insertTransfer(intent: InputIntent, editor: Editor): boolean {
       const slice = slices[i]!
       if (slice.content.length > 0 && !insertSlice(t, slice, range)) failed = true
     })
-    if (!failed && tr.ops.length > 0) editor.dispatch(tr)
+    if (failed) return false
+    if (tr.ops.length > 0) editor.dispatch(tr)
     return true
   }
   const slice = parseSliceFromClipboard(editor, data, { at })
   if (slice.content.length === 0) return true
-  const tr = editor.createTransaction()
-  tr.meta.origin = PASTE_INPUT[intent.inputType]!
-  tr.meta.inputType = intent.inputType
-  // A drop, or a paste with its own target, goes to one place: the selection collapses there (a
-  // drop with no point: to the main range). A paste at the selection goes to every range.
-  if (sel && (sel.ranges.length > 1 || isNodeSelection(sel)) && (at || intent.inputType === 'insertFromDrop'))
-    collapseTo(tr, at ?? mainRange(sel))
-  if (!sel && !at) caretAtDocEnd(tr)
-  if (insertSlice(tr, slice, at ?? undefined) && tr.ops.length > 0) editor.dispatch(tr)
-  return true
+  const insert = (content: Slice): boolean => {
+    const tr = editor.createTransaction()
+    tr.meta.origin = PASTE_INPUT[intent.inputType]!
+    tr.meta.inputType = intent.inputType
+    // A drop, or a paste with its own target, goes to one place: the selection collapses there (a
+    // drop with no point: to the main range). A paste at the selection goes to every range.
+    if (sel && (sel.ranges.length > 1 || isNodeSelection(sel)) && (at || intent.inputType === 'insertFromDrop'))
+      collapseTo(tr, at ?? mainRange(sel))
+    if (!sel && !at) caretAtDocEnd(tr)
+    if (!insertSlice(tr, content, at ?? undefined)) return false
+    if (tr.ops.length > 0) editor.dispatch(tr)
+    return true
+  }
+  if (insert(slice)) return true
+  // Rich content that fits nowhere at the target (blocks pasted into an isolating node that holds
+  // one paragraph) falls back to the plain-text flavor; when that fits nowhere either (or there is
+  // none), nothing is inserted and the intent reports it as not handled.
+  if (!data.text || (!data.json && !data.html)) return false
+  const plain = parseSliceFromClipboard(editor, { text: data.text }, { at })
+  return plain.content.length > 0 && insert(plain)
 }
 
 /**

@@ -113,6 +113,7 @@ A plugin declares at most one of `node` and `mark`. A plugin with neither is a b
   isolating?: boolean
 }
 ```
+- Reserved names: a node plugin cannot be named `doc`, `text`, `block` or `inline` (the root, the text node and the built-in groups of content expressions), nor join a group named `text`; a mark cannot be named `_`. Creating the editor throws and names the plugin.
 - `kind: 'block'` is an element that stands at block level (paragraph, image, code block, quote, list). `kind: 'inline'` is an element inside text (mention, link).
 - `atom: true` means the node has no editable children. It is rendered by a node view or by `renderHTML`, the caret jumps over it, and Backspace deletes it whole. Examples: image, mention.
 - `content` applies to non-atom nodes. It is a **content expression**, compiled once when the editor is created:
@@ -147,9 +148,14 @@ const tableCell = definePlugin({ name: 'tableCell', node: { kind: 'block', conte
 
 ### `mark`
 ```ts
-{ render: (data: D, ctx: { options: O }) => { tag: string; attrs?: Record<string, string | number | undefined>; style?: Record<string, string> } }
+{
+  render: (data: D, ctx: { options: O }) => { tag: string; attrs?: Record<string, string | number | undefined>; style?: Record<string, string> }
+  inclusive?: boolean // default true
+}
 ```
 This describes how a mark wraps its text in the view and in `getHTML()`. `render` gets the mark's validated `data` and the plugin's current `options`. When the options change (`setPluginOptions`), the text carrying the mark is re-rendered. Merge `options.HTMLAttributes` with `mergeAttrs(options.HTMLAttributes, dataDrivenAttrs)`: HTMLAttributes go first and data-driven attributes win.
+
+`inclusive: false` keeps text typed at the mark's edges out of it (a link). A caret carries such a mark only when the characters before and after it both have it with equal data (ProseMirror's `$pos.marks()`): typing in the middle of a link extends it, typing at its end, at its start at a block start or after an inline node, or between two different links does not. The rule applies wherever the core reads the caret's marks: typing, plain-text paste, IME composition, Mod-b at a caret (the stored marks start from the caret's marks, so they never hold the link there), `isActive` and `markInputRule`. Typing over a range still keeps the marks of the replaced text. `editor.registry.isInclusive(type)` reads it (unknown marks are inclusive).
 
 ### `data`
 A [Standard Schema](https://standardschema.dev) such as a zod object. It validates and types the JSON `data` stored on every node or mark of this type.
@@ -183,15 +189,63 @@ Read options in hooks through `ctx.options`, which is always current.
 ### `commands(ctx) => Record<string, (...args) => Command>`
 This declares the plugin's commands. Each entry is a factory: it takes the user's arguments and returns a `Command`.
 ```ts
-type Command = (props: { tr: Transaction; state: EditorState; editor: Editor }) => boolean
+type Command = (props: { tr: Transaction; state: EditorState; editor: Editor; commands: TrCommands }) => boolean
 ```
-- The command edits the fresh `tr` it is given and returns whether it applies. Return `false` without touching `tr` when it does not apply.
+- The command edits the `tr` it is given and returns whether it applies. Return `false` without touching `tr` when it does not apply.
+- Read positions from `tr` (or `state`, the state as `tr` has it so far), never from `editor.state`: in a chain, `tr` already holds the earlier steps. `state` is a snapshot taken when your command was called: once the command has run another one through `props.commands` (or edited `tr`), read `tr.doc` and `tr.selection`, not `state`.
+- To build a command from others, call them through `props.commands`: each runs on the same `tr` and returns its boolean without dispatching. `editor.commands` would dispatch a transaction of its own. `props.commands` holds the editor-wide commands (when two plugins declare one name, the higher-priority one, as in `editor.commands`); a plugin's own `ctx.commands` binds that plugin's own factories instead.
+  ```ts
+  toggleX: (): Command => ({ commands }) => commands.unsetX() || commands.setX()
+  ```
 - The editor dispatches `tr` when the command returned true and changed something.
 - `editor.commands.x()` returns false when the pipeline dropped the tr, for example after a `filterTransaction` veto or a rejected op.
 - `editor.can().x()` runs the same command and the filters without dispatching. Use it for toolbar enabled states.
 - The selection can hold several ranges. Read [Selections and multiple ranges](#selections-and-multiple-ranges) before writing a command that edits at the selection.
 - Check `tr.rejected === null` after an edit to know whether it was valid.
 - `ctx` here has no typed `commands` or `storage` yet, to avoid circular inference. The functions you return run later, so they may use the editor freely.
+- `chain`, `command` and `run` are reserved: a plugin that declares a command with one of these names makes the editor throw.
+
+### One undo step for several commands
+Each `editor.commands.x()` call is its own transaction and its own undo step. Two ways to group them:
+
+- `editor.chain()` makes **one new step**. Each call records a step (any command of `editor.commands`, with the same parameters, or `command(fn)` for an inline `Command`), and `run()` runs them in order on one transaction, dispatched once: one `filterTransaction` pass, one normalization, one undo step.
+  - It is atomic. The first step that returns `false` or leaves `tr.rejected` set stops the chain, and nothing is dispatched. `run()` then returns `false`, as it does after a `filterTransaction` veto.
+  - The command factories are called at `run()`. A chain runs once: calling `run()` again returns `false` (and throws in dev mode).
+  - `editor.can().chain()…run()` answers without dispatching.
+  - A step edits the `tr` it is given. A step that dispatches (`editor.dispatch`, or an `editor.commands` call that applies) throws in dev mode and is dropped otherwise.
+- What the steps share is the transaction only:
+  - `state` is the state as the shared `tr` has it so far, but plugin states (`state.pluginStates`, `ctx.getState()`) are from before the chain. A command that reads them, such as a suggestion popup's selection commands, is exact only as the first step.
+  - `editor.state`, and `editor.can()` called inside a step, answer from before the chain.
+  - `tr.meta` holds one value per key: two steps that set the same key (two meta commands of one plugin) collide, and the last one wins.
+  - `undo` and `redo` apply only as the sole or the first step. Later in a chain they return `false`, so the chain aborts. That holds after any earlier step that added an op, a selection-only one (`setSelection`, a `set_selection` op) included.
+- `editor.joinHistory(fn)` folds imperative work into **the step on top** of the undo stack. Every doc-changing transaction that `fn` dispatches before it returns joins the step that was on top when the call began; with an empty stack the first one records a step and the next ones join it. Undo/redo transactions and those with `addToHistory: false` are left alone. Nested calls share the outer target. `fn`'s result is returned.
+  - The target moves with the transactions: after each one, it is the step that transaction joined or recorded. If another step lands on top meanwhile (an undo inside `fn`), the next transaction records a step of its own, and the rest of `fn` joins that new step.
+  - Only what `fn` dispatches before it returns is joined. An async `fn` joins only until its first `await` (dev mode warns when `fn` returns a promise). For later work, use `historyJoin`.
+- `tr.meta.historyJoin = id` is the same join for one transaction, with `id` from `historyStepId(editor)` (exported by `@penline/core`) read earlier. The transaction joins that step only while it is still on top of the undo stack; the id survives `addToHistory: false` changes in between. If another step landed in between, it records a step of its own. A joined step is closed to typing groups, and the redo stack is cleared, as for any new edit. Never write `tr.meta.appendedTo`: the editor sets it on appended transactions.
+
+`historyJoin` suits a follow-up change that undo should revert together with the step, such as a placeholder replaced by the finished content. To fix a stored payload without a doc change that undo would see (an uploaded image's `src` while the image is undone or deleted), use `rewriteHistoryData`, as the image plugin does.
+
+From a plugin, for example a menu item that replaces the typed `/query` with a block:
+```ts
+// One undo step: undo brings the `/query` back.
+const ok = ctx.editor
+  .chain()
+  .command(({ tr }) => {
+    tr.deleteRange(queryRange)
+    return tr.rejected === null
+  })
+  .setBlockType('heading', { level: 2 })
+  .run()
+
+// A follow-up that must be undone with the step the user just made.
+const step = historyStepId(ctx.editor)
+fetchTitle(url).then((title) => {
+  const tr = ctx.editor.createTransaction()
+  tr.setNodeData(path, { title })
+  tr.meta.historyJoin = step
+  ctx.editor.dispatch(tr)
+})
+```
 
 ### `keymap(ctx) => Record<string, () => boolean>`
 Key bindings. Names look like `'Mod-b'`, `'Shift-Enter'`, `'Mod-Shift-z'` and `'Backspace'`:
@@ -215,6 +269,8 @@ These run after the core inserts typed text. They do not run for paste or for IM
 - If `handler` changes `tr` and returns `true`, that change is dispatched as its own undo step, so one Ctrl+Z reverts the rule but keeps the typed text. Returning `false` discards `tr`.
 
 Example: `**text**` becomes bold.
+
+`markInputRule(markType, markerLength, data?)` builds the handler for that kind of rule. The rule's `match` must match `<marker><text><marker>` and nothing else (a lookbehind for what may precede is fine); the handler reads the length from `match[0]`. It deletes both markers (`markerLength` characters each), adds the mark to the text between them, and removes the mark from the stored marks so typing goes on plain. It returns `false` (nothing is deleted) when the block does not allow the mark or the markers are not in sibling texts of one parent. It works with several carets. `@penline/italic` uses `{ match: /(?<![*\p{L}\p{N}])\*([^*\s](?:[^*]*[^*\s])?)\*$/u, handler: markInputRule('italic', 1) }`.
 
 ### `handleDOMEvents: { keydown?, beforeinput?, input? }`
 Raw DOM handlers `(event, ctx) => boolean`. They run first, before keymaps and intents. Return `true` to claim the event: no other plugin sees it, and a claimed `keydown` or `beforeinput` is also prevented (`preventDefault()`), so the browser never edits the DOM itself. Claiming `input` only stops the other handlers (it has no default action). Use them when you need the raw event; a mention popup, for example, captures arrow keys while it is open. Prefer `keymap` and `onBeforeInput` when they are enough.
@@ -304,15 +360,22 @@ Called for every transaction before it is applied. Return `false` to veto it: th
 
 Example: code block vetoes trs that add a mark inside a code block.
 
-### `appendTransaction(trs, oldState, newState) => Transaction | null`
+### `appendTransaction(trs, oldState, newState, ctx) => Transaction | null`
 Called after transactions are applied. Return a follow-up tr, created from `newState`, to fix things up, or `null`.
+- `newState` is the editor's state by then, so `ctx.editor.createTransaction()` builds that tr (with the editor's dev mode). `ctx` is the plugin's [context](#the-ctx-object), as in the other hooks.
 - Appended trs join the undo step of the tr that triggered them.
 - They inherit `addToHistory: false` from that tr.
 
 Avoid loops: return `null` when there is nothing to do.
 
 ### `normalize([node, path], tr, ctx) => void`
-Called for each node during normalization, which runs after every change and on load. Edit `tr` to repair your node type's invariants, for example "a figure always has a caption". The editor repeats normalization until nothing changes, so each fix must converge. The core already enforces its own rules, such as merging adjacent texts and stripping marks in text-only blocks; do not duplicate them.
+Called for node entries during normalization, which runs after every change and on load. Edit `tr` to repair your node type's invariants, for example "a figure always has a caption". The editor repeats normalization until nothing changes, so each fix must converge. The core already enforces its own rules, such as merging adjacent texts and stripping marks in text-only blocks; do not duplicate them.
+
+Which entries it is called for, in document order:
+- On load (the constructor, `setContent`): every node, texts included. The descendants of opaque nodes (atoms, unknown types) are skipped.
+- After an edit: only the elements whose content the transaction changed (an insert, remove, move, split or merge under them, or a text edit in them) or whose own data it set, all their ancestors, and the inline content (texts, inline nodes) of those elements. Inserted subtrees count as changed. A block whose own content did not change is not visited again, even if it moved, so a hook costs what an edit touches, not the doc's size. The ops your hook adds count as edits for the next pass.
+
+An invariant that depends on a node's surroundings (its siblings, not its own content) belongs on the parent, whose content changes whenever its children do.
 
 ---
 
@@ -360,6 +423,15 @@ Example: code block flattens rich content to plain text for the ranges inside a 
 
 ---
 
+### URLs: `safeUrl(url, { schemes, relative?, accept? })`
+A URL from the document or a paste goes into an `href` or `src` only through a scheme policy. `safeUrl` (from `@penline/core`) returns `url` unchanged when the policy allows it, else `null`:
+- the scheme is read the way browsers read it (`normalizeUrlScheme`: leading and trailing C0 controls and spaces stripped, tabs and newlines removed anywhere; case-insensitive), so `' JavaScript:'` and `'java\tscript:'` are `javascript:`;
+- allowed: a scheme in `schemes`, or one `accept(normalizedUrl, scheme)` returns true for (the image plugin accepts base64 `data:image/…` this way), and URLs without a scheme (`/a`, `a.html`, `#x`, `?q`, `//host`) unless `relative: false`;
+- null: an empty URL, any other scheme, and a URL whose first segment holds a `:` without a valid scheme before it (`java\0script:`).
+- a relative path whose first segment contains `:` must be written with `./` (`./10:30`, not `10:30`): `safeUrl` refuses the bare form (RFC 3986 §4.2), and a valid-looking prefix such as `a:b` is read as a scheme.
+
+`urlScheme(url)` gives the lowercased scheme, or `null`. Use the policy in the `data` schema (a `refine`), so loads, pastes and commands can never store an unsafe URL, and again when rendering. The link and button plugins allow `http`, `https`, `mailto` and `tel` (`safeHref`); the image plugin `http`, `https`, `blob` and base64 images (`safeSrc`).
+
 ## View integration
 
 ### `decorations(state, ctx) => Decoration[]`
@@ -387,7 +459,7 @@ Return `false` only for changes your view did not make itself. A rebuilt view th
 ### Editor methods behind the view
 The DOM view drives two plugin hooks through public editor methods. A custom view, or a test, calls them the same way:
 - `editor.handleDOMEvent(type, event) => boolean` runs the plugins' [`handleDOMEvents`](#handledomevents-keydown-beforeinput-input)`[type]` by priority, and returns `true` when one claimed the event. The view calls it for `keydown`, `beforeinput` and `input` on the root (not for events inside `data-editor-ignore`), and then prevents a claimed `keydown` or `beforeinput`; the method itself never calls `preventDefault`.
-- `editor.transformPasted(fragment, at?) => Fragment` runs every plugin's [`transformPasted`](#transformpastedfragment-ctx-info--fragment) by priority with `info.at = at ?? null`, skipping (and logging) one that throws. The core paste and drop intents (`insertFromPaste`, `insertFromDrop` in the core plugin) call it through `parseSliceFromClipboard` once per target range (the drop point for a drop). Call it on any fragment you insert as pasted content.
+- `editor.transformPasted(fragment, at?) => Fragment` runs every plugin's [`transformPasted`](#transformpastedfragment-ctx-info--fragment) by priority with `info.at = at ?? null`, skipping (and logging) one that throws. The core paste and drop intents (`insertFromPaste`, `insertFromDrop` in the core plugin) call it through `parseSliceFromClipboard` once per target range (the drop point for a drop). When the rich content fits nowhere at a single target, the intent falls back to the plain-text flavor, so `transformPasted` runs a second time there, on the plain-text fragment; when nothing fits, the intent returns false with no ops. Call it on any fragment you insert as pasted content.
 
 A headless editor (never mounted) gets no DOM events, so `handleDOMEvents` runs only through `handleDOMEvent`. `transformPasted` runs through `transformPasted`, which the core paste intent (`insertFromPaste` through `editor.handleIntent`) also calls; `insertFragment` and `insertSlice` do not transform their content. The core paste works on a `Slice` (`tr.getSlice`, `tr.insertSlice`): `transformPasted` gets and returns the slice's `content`, and the open depths are clamped to what the returned content supports.
 
@@ -411,6 +483,44 @@ There are two places to keep data that is not in the document:
 
 ### `storage(ctx) => T`
 Creates the plugin's storage once per editor, after all commands are bound. It is available as `ctx.storage` in every other hook and as `editor.storage[name]`. Inside the factory itself `ctx.storage` is still `undefined`. Clean up anything it holds, such as timers or URLs, in `destroy`.
+
+### Suggestion popups: `defineSuggestion(config)`
+A popup opened by a trigger (`@` mention, `#` tag, `/` menu) is plugin state plus a set of hooks. `defineSuggestion` from `@penline/core` provides all of them; mention, tag and the slash menu are built on it.
+
+```ts
+const s: Suggestion<User> = defineSuggestion<User, never, MyOptions>({
+  // The names the plugin gives the factories below; keys and views run these commands.
+  commands: { accept: 'acceptPopup', move: 'movePopup', close: 'closePopup' },
+  char: (options) => options.trigger,
+  items: (ctx, query, { signal }) => fetchUsers(query, signal), // an array, or a promise
+  isItem: isUser,
+  select: (ctx, tr, entry): boolean =>
+    entry.type === 'item' && s.insertNode(ctx, tr, () => ({ id: createId(), type: ctx.name, data: { userId: entry.item.id }, children: [] })),
+  decorationClass: 'my-query',
+})
+
+export const myMention = definePlugin({
+  name: 'myMention',
+  node: { kind: 'inline', atom: true },
+  options: { trigger: '@' } as MyOptions,
+  commands: (ctx) => {
+    const c = s.commands(ctx) // also registers the popup for this editor
+    return { closePopup: c.close, movePopup: c.move, acceptPopup: c.accept }
+  },
+  storage: (ctx) => ({ refresh: () => s.refresh(ctx) }),
+  ...s.spec, // state, keydown, onBeforeInput, onUpdate, onSelectionUpdate, onBlur, onMount, destroy, decorations
+})
+```
+
+- The state is a `SuggestionState<Item, Extra>` under the plugin name: `open`, `query`, `range`, `items`, `extras`, `index` (-1: nothing highlighted), `requestId`, `pending`, `dismissed`. Its trs carry the meta `SuggestionMeta` under the same key.
+- `items(ctx, query, { signal })`: an array is shown at once; a promise makes the popup `pending`, only the latest query's response is applied, `signal` aborts superseded requests, and a rejection closes the popup quietly. `isItem` filters the results; `extraEntries(ctx, query, items)` adds entries after them (never highlighted until the user moves to one).
+- `select(ctx, tr, entry, state, props)` applies an entry (`{ type: 'item', item }` or `{ type: 'extra', extra }`) on the command's tr. The same tr closes the popup. `props` are the accept command's: `props.commands` runs other commands on the same tr (the slash menu runs an item's command there, so replacing `/query` and the action are one tr). Returning `false` drops the tr. `insertNode(ctx, tr, build, closeMeta?)` is the usual select: it replaces the trigger with an inline node plus a space, at every caret holding the same trigger and query. `replaceAtTriggers(tr, { char, query }, build)` is the lower-level multi-range step.
+- Keys: Escape closes and dismisses the trigger. ArrowUp and ArrowDown move the highlight. `tab: true` lets Tab accept. `enter: 'always'` (the default) accepts with entries, swallows Enter while pending and leaves it to the editor when the query resolved with no entry. `enter: 'highlighted'` accepts only a highlighted entry of a resolved, non-empty query (tag).
+- `openOn: 'typing'` opens only on a typed trigger (`insertText` / `insertCompositionText`, not `insertFrom*`). `closeOnHistory` closes on undo and redo. `allowedAt(ctx, match, doc)` refuses positions; by default a plugin with an inline node opens only where its node is allowed, and any other plugin only outside text-only blocks.
+- Arbitration: only one suggestion popup is open per editor. A popup does not open while another one is open. When one closes because its trigger is gone, the others refresh in the same change. Keys go to the open one only. A trigger dismissed by one suggestion is dismissed for all (two plugins may share a trigger). Any committed tr that closes the popup or changes its query aborts the pending request's `signal`.
+- Wrap a spec member to add to it: `onUpdate: (ctx, e) => { mine(ctx, e); s.spec.onUpdate(ctx, e) }`. `getSuggestion(editor, name)` runs `accept` / `move` / `close` from a view; `useSuggestionPopup` in `@penline/react` does this for you. Both run the plugin's own commands named in `config.commands` (`ctx.commands[name]`), so an `extend` override of one applies to keys and views.
+  - The key is still taken when the command returns `false`: an override of `accept` that returns `false` on Enter does not hand Enter back to the editor (no new line). The Enter policy (`enter`) and the open state decide who gets a key, not the command's result.
+  - Every name in `config.commands` must be a command the plugin binds. A missing one makes its keys do nothing; dev mode reports it once (`console.error` naming the plugin and the command).
 
 ---
 
@@ -491,7 +601,7 @@ const myBold = bold.extend((parent) => ({
 | `inputRules` | `{ match, handler }[]` | markdown-like shortcuts while typing |
 | `handleDOMEvents` | `{ keydown?, beforeinput?, input? }` | raw events, run first |
 | `filterTransaction` | `(tr, state) => boolean` | veto changes |
-| `appendTransaction` | `(trs, old, new) => tr \| null` | follow-up changes |
+| `appendTransaction` | `(trs, old, new, ctx) => tr \| null` | follow-up changes |
 | `normalize` | `([node, path], tr, ctx) => void` | keep invariants |
 | `parseHTML` | `ParseRule[]` | HTML → model |
 | `renderHTML` | `(node, { options }) => DOMOutputSpec` | model → HTML |

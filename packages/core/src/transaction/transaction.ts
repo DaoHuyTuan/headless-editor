@@ -27,8 +27,17 @@ export interface TransactionMeta {
   /**
    * Set by the Editor on every `appendTransaction` tr whose root was an undo/redo (`'history'`) or
    * was recorded in history (`'record'`): history joins it to that entry instead of recording it.
+   * Editor-only: plugins must not write it (use `historyJoin` to join a step).
    */
   appendedTo?: 'history' | 'record'
+  /**
+   * Joins this recorded tr to the undo step with this id (`historyStepId(editor)`) when that step is
+   * still on top of the undo stack; otherwise (another step landed meanwhile, or null) the tr records
+   * a step of its own. Either way the step is closed to typing groups and the redo stack is cleared.
+   * `editor.joinHistory(fn)` sets it on the trs `fn` dispatches. Ignored on undo/redo trs, trs with
+   * `addToHistory: false` and appended trs (which follow their root).
+   */
+  historyJoin?: number | null
   [k: string]: unknown
 }
 

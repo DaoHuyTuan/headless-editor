@@ -10,6 +10,11 @@ body {
 .editor p {
   margin: 0 0 8px;
 }
+/* Links (@penline/link): preflight makes them look like plain text. */
+.editor a[href] {
+  color: var(--color-blue-700);
+  text-decoration: underline;
+}
 /* Unknown blocks render empty: give them a visible, clickable box. */
 .editor [data-penline-unknown] {
   min-height: 24px;
@@ -61,6 +66,47 @@ body {
   background: var(--color-neutral-100);
   border-radius: 2px;
 }
+/* Tag (@penline/tag/react): palette names map to colors; a CSS color comes as --penline-tag-color. */
+.editor .tag-chip {
+  --tag: var(--penline-tag-color, var(--color-neutral-500));
+  border-radius: 3px;
+  padding: 0 3px;
+  color: var(--tag);
+  background: color-mix(in srgb, var(--tag) 12%, transparent);
+}
+.editor .tag-chip[data-color='gray'] { --tag: var(--color-neutral-600); }
+.editor .tag-chip[data-color='red'] { --tag: var(--color-red-700); }
+.editor .tag-chip[data-color='orange'] { --tag: var(--color-orange-700); }
+.editor .tag-chip[data-color='yellow'] { --tag: var(--color-yellow-700); }
+.editor .tag-chip[data-color='green'] { --tag: var(--color-green-700); }
+.editor .tag-chip[data-color='blue'] { --tag: var(--color-blue-700); }
+.editor .tag-chip[data-color='purple'] { --tag: var(--color-purple-700); }
+.editor .tag-chip[data-color='pink'] { --tag: var(--color-pink-700); }
+.editor .tag-chip[data-selected] { outline: 2px solid var(--color-blue-500); }
+.editor .penline-tag-query {
+  background: var(--color-neutral-100);
+  border-radius: 2px;
+}
+/* Table (@penline/table): plain table DOM, no view. */
+.editor table {
+  margin: 0 0 8px;
+  border-collapse: collapse;
+}
+.editor td,
+.editor th {
+  min-width: 4em;
+  padding: 2px 6px;
+  border: 1px solid var(--color-neutral-300);
+  vertical-align: top;
+}
+.editor th {
+  background: var(--color-neutral-100);
+  text-align: left;
+}
+.editor td > p,
+.editor th > p {
+  margin: 0;
+}
 /* Code block (@penline/code-block/react): language select above a <pre>. */
 .editor [data-penline-code-block] {
   margin: 0 0 8px;
@@ -106,4 +152,109 @@ body {
 .editor .hljs-number,
 .editor .hljs-literal {
   color: #986801;
+}
+/* Toggle (@penline/toggle/react): the disclosure button in a gutter left of the summary and body. */
+.editor [data-penline-toggle] {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 8px;
+}
+.editor [data-penline-toggle] > div[contenteditable='false'] {
+  flex: none;
+}
+.editor [data-penline-toggle] > :last-child {
+  flex: 1;
+  min-width: 0;
+}
+.editor [data-penline-toggle] button {
+  width: 20px;
+  height: 22px;
+  border-radius: 3px;
+  color: var(--color-neutral-600);
+}
+.editor [data-penline-toggle] button:hover {
+  background: var(--color-neutral-200);
+}
+.editor [data-penline-toggle] summary {
+  display: block;
+  margin: 0 0 4px;
+  font-weight: 600;
+}
+
+/* Lists (@penline/list): bullets and numbers (Preflight removes them); task items (the React view) put the
+   checkbox beside the content. */
+.editor ul,
+.editor ol {
+  margin: 0 0 8px;
+  padding-left: 24px;
+}
+.editor ul {
+  list-style: disc;
+}
+.editor ol {
+  list-style: decimal;
+}
+.editor li > p,
+.editor li [data-penline-content] > p,
+.editor li ul,
+.editor li ol {
+  margin: 0;
+}
+.editor ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 4px;
+}
+.editor [data-penline-task-item] {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+.editor [data-penline-task-item] > div {
+  flex: 1;
+  min-width: 0;
+}
+.editor [data-penline-task-item][data-checked] > div > [data-penline-content] > p {
+  color: var(--color-neutral-500);
+  text-decoration: line-through;
+}
+/* Divider (@penline/divider): an <hr>. */
+.editor hr {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--color-neutral-300);
+}
+/* Button node view (@penline/button/react): the control and, while selected, the inline editor. */
+.editor [data-penline-button-view] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  white-space: normal;
+}
+.editor [data-penline-button-view] [data-penline-button] {
+  display: inline-block;
+  padding: 6px 14px;
+  border: 1px solid var(--color-blue-600);
+  border-radius: 6px;
+  background: var(--color-blue-600);
+  color: white;
+  font: 14px system-ui, sans-serif;
+  text-decoration: none;
+  cursor: pointer;
+}
+.editor [data-penline-button-view] [data-penline-button][data-variant='secondary'] {
+  background: white;
+  color: var(--color-blue-600);
+}
+.editor [data-penline-button-editor] {
+  display: flex;
+  gap: 4px;
+}
+.editor [data-penline-button-editor] input,
+.editor [data-penline-button-editor] select {
+  font: 13px system-ui, sans-serif;
+  padding: 2px 4px;
+  border: 1px solid var(--color-neutral-300);
+  border-radius: 3px;
 }

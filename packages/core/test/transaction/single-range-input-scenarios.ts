@@ -39,7 +39,9 @@ const rules: InputRule[] = [
   { match: /noop$/, handler: () => true },
 ]
 const rulesPlugin = definePlugin({ name: 'rules', inputRules: rules })
-export const plugins = [testParagraph, testBold, atom, chip, rulesPlugin]
+// A non-inclusive mark (a link), registered last: the recorded scenarios never use it.
+const lnk = definePlugin({ name: 'lnk', mark: { inclusive: false, render: () => ({ tag: 'a' }) } })
+export const plugins = [testParagraph, testBold, atom, chip, rulesPlugin, lnk]
 
 const p = (...children: (Node | string)[]): ElementNode =>
   el('paragraph', ...children.map((c) => (typeof c === 'string' ? txt(c) : c)))
@@ -126,6 +128,21 @@ export const inputScenarios: InputScenario[] = [
   { name: 'compose with stored marks', doc: plain, selection: single(caret([0, 0], 2)), storedMarks: [bold], view: true, run: compose([0, 0], 'abXcd') },
   { name: 'compose over a node selection', doc: withAtom, selection: single({ ...caret([0, 0], 2), node: [1] }), view: true, run: compose([1, 0], 'X') },
   { name: 'compose then undo', doc: plain, selection: single(caret([1, 0], 4)), view: true, run: async (ed) => [await compose([1, 0], 'efghZ')(ed), ed.commands.undo(), ed.getJSON()] },
+]
+
+const lnkMark: Mark = { type: 'lnk', data: {} }
+/** `ab` + `cd` (bold, linked). */
+const linked = () => doc(p('ab', { text: 'cd', marks: [bold, lnkMark] }))
+
+/**
+ * Single-range input scenarios with a non-inclusive mark (`lnk`). Not recorded (the mark postdates
+ * the recording): `multi-input.test.ts` states their expected results.
+ */
+export const nonInclusiveInputScenarios: InputScenario[] = [
+  { name: 'type at the end of a link', doc: linked, selection: single(caret([0, 1], 2)), run: type('qy') },
+  { name: 'type in the middle of a link', doc: linked, selection: single(caret([0, 1], 1)), run: type('q') },
+  { name: 'type at the start of a link after text', doc: linked, selection: single(caret([0, 1], 0)), run: type('q') },
+  { name: 'compose at the end of a link', doc: linked, selection: single(caret([0, 1], 2)), view: true, run: compose([0, 1], 'cdX') },
 ]
 
 export interface InputRecorded {

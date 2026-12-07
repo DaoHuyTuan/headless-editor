@@ -125,3 +125,20 @@ describe('HTML-only pastes, with no text/plain fallback (4.13)', () => {
     expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p('a', txt('x', 'bold')), p('y', txt('z', 'bold'), 'b'))))
   })
 })
+
+describe('plain-text paste next to a non-inclusive mark', () => {
+  const lnk = definePlugin({ name: 'lnk', mark: { inclusive: false, render: () => ({ tag: 'a' }) } })
+  const A = { type: 'lnk', data: {} }
+
+  it('at the end of the mark: the pasted text gets the other marks only', () => {
+    const ed = setup(doc(p(txt('ab', 'bold', A))), sel([0, 0], 2), [lnk])
+    expect(paste(ed, { 'text/plain': 'xy' })).toBe(true)
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p(txt('ab', 'bold', A), txt('xy', 'bold')))))
+  })
+
+  it('inside the mark: the pasted text gets it', () => {
+    const ed = setup(doc(p(txt('ab', A))), sel([0, 0], 1), [lnk])
+    expect(paste(ed, { 'text/plain': 'xy' })).toBe(true)
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p(txt('axyb', A)))))
+  })
+})

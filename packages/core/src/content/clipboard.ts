@@ -1,7 +1,7 @@
 import type { Editor } from '../editor'
 import { serializeHTML } from '../html/serialize'
 import { parseHTML } from '../html/parse'
-import { defaultBlock, dropCollector, isBlock, sanitizeFragment } from './sanitize'
+import { defaultBlock, dropCollector, sanitizeFragment } from './sanitize'
 import { nodeText } from './text'
 import { mainRange, single } from '../model/selection'
 import { cloneJson, getNode } from '../model/node'
@@ -10,7 +10,7 @@ import type { Registry } from '../plugin/registry'
 import type { DropHandler } from '../load'
 import type { Fragment } from '../transaction/fragment'
 import { clampSlice, fragmentSlice, hasFragmentDepths, maxOpenSlice, sliceAt, type Slice } from '../transaction/slice'
-import { fits } from '../schema/validate'
+import { fits, isBlock } from '../schema/validate'
 import { marksAt, marksOfRange } from '../transaction/marks'
 
 /**
@@ -100,7 +100,7 @@ function pasteMarks(editor: Editor, at: SelectionRange | null): Mark[] {
   if (!range) return []
   if (!at && storedMarks) return storedMarks
   const covered = marksOfRange(doc, range, editor.registry)
-  return covered ?? marksAt({ doc, selection: single(range), storedMarks: null })
+  return covered ?? marksAt({ doc, selection: single(range), storedMarks: null }, editor.registry)
 }
 
 /**

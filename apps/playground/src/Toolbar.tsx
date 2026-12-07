@@ -1,4 +1,5 @@
 import { useRef, type ChangeEvent, type MouseEvent } from 'react'
+import { linkAt } from '@penline/link'
 import { useEditorState } from '@penline/react'
 import type { PlaygroundEditor } from './editor'
 
@@ -17,7 +18,13 @@ const isBold = (_: unknown, editor: PlaygroundEditor) => editor.isActive('bold')
  * selection, as `mousedown` is prevented).
  */
 const canBold = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleBold()
+const isItalic = (_: unknown, editor: PlaygroundEditor) => editor.isActive('italic')
+const canItalic = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleItalic()
+const isStrike = (_: unknown, editor: PlaygroundEditor) => editor.isActive('strike')
+const canStrike = (_: unknown, editor: PlaygroundEditor) => editor.can().toggleStrike()
 const inCodeBlock = (_: unknown, editor: PlaygroundEditor) => editor.isActive('codeBlock')
+// `linkAt`, not `isActive('link')`: the link is non-inclusive, so isActive is false at its ends.
+const isLink = (_: unknown, editor: PlaygroundEditor) => linkAt(editor.state) !== null
 /** The size of the fontSize mark covering the selection, or `''` when there is none (or it is mixed). */
 const activeFontSize = (_: unknown, editor: PlaygroundEditor) =>
   FONT_SIZES.find((size) => editor.isActive('fontSize', { size })) ?? ''
@@ -25,8 +32,13 @@ const activeFontSize = (_: unknown, editor: PlaygroundEditor) =>
 export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
   const bold = useEditorState(editor, isBold)
   const boldEnabled = useEditorState(editor, canBold)
+  const italic = useEditorState(editor, isItalic)
+  const italicEnabled = useEditorState(editor, canItalic)
+  const strike = useEditorState(editor, isStrike)
+  const strikeEnabled = useEditorState(editor, canStrike)
   const fontSize = useEditorState(editor, activeFontSize)
   const code = useEditorState(editor, inCodeBlock)
+  const link = useEditorState(editor, isLink)
   const fileInput = useRef<HTMLInputElement>(null)
   // mousedown is prevented so the editor keeps focus and its selection.
   const keepFocus = (e: MouseEvent) => e.preventDefault()
@@ -62,6 +74,30 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
       >
         <strong>B</strong>
       </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="italic"
+        data-active={italic}
+        aria-pressed={italic}
+        disabled={!italicEnabled}
+        onMouseDown={keepFocus}
+        onClick={() => editor.commands.toggleItalic()}
+      >
+        <em>I</em>
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="strike"
+        data-active={strike}
+        aria-pressed={strike}
+        disabled={!strikeEnabled}
+        onMouseDown={keepFocus}
+        onClick={() => editor.commands.toggleStrike()}
+      >
+        <s>S</s>
+      </button>
       <select
         className="rounded border border-neutral-300 bg-white"
         data-testid="font-size" aria-label="Font size" value={fontSize} onChange={changeFontSize}>
@@ -84,6 +120,24 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
       >
         Code
       </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="link"
+        data-active={link}
+        aria-pressed={link}
+        onMouseDown={keepFocus}
+        // Opens the link popover's URL input (the same request as Mod-k).
+        onClick={() => editor.storage.link.requestEdit()}
+      >
+        Link
+      </button>
+      <button type="button" className={BUTTON} data-testid="blockquote" onMouseDown={keepFocus} onClick={() => editor.commands.toggleBlockquote()}>
+        Quote
+      </button>
+      <button type="button" className={BUTTON} data-testid="toggle" onMouseDown={keepFocus} onClick={() => editor.commands.wrapInToggle()}>
+        Toggle
+      </button>
       <button type="button" className={BUTTON} data-testid="image" onMouseDown={keepFocus} onClick={() => fileInput.current?.click()}>
         Image
       </button>
@@ -96,6 +150,27 @@ export function Toolbar({ editor }: { editor: PlaygroundEditor }) {
         data-testid="image-file"
         onChange={pickImages}
       />
+      <button type="button" className={BUTTON} data-testid="divider" onMouseDown={keepFocus} onClick={() => editor.commands.insertDivider()}>
+        Divider
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="button"
+        onMouseDown={keepFocus}
+        onClick={() => editor.commands.insertButton({ label: 'Button', href: 'https://example.com' })}
+      >
+        Button
+      </button>
+      <button
+        type="button"
+        className={BUTTON}
+        data-testid="table"
+        onMouseDown={keepFocus}
+        onClick={() => editor.commands.insertTable({ rows: 2, cols: 2, withHeaderRow: true })}
+      >
+        Table
+      </button>
       <button type="button" className={BUTTON} data-testid="undo" onMouseDown={keepFocus} onClick={() => editor.commands.undo()}>
         Undo
       </button>

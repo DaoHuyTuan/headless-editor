@@ -42,6 +42,27 @@ describe('Editor types', () => {
     expectTypeOf(direct.commands.take).toEqualTypeOf<(n: number) => boolean>()
   })
 
+  it('types chain() steps like editor.commands, each returning the chain', () => {
+    const ed = createTestEditor({ plugins: [testParagraph, counter] })
+    type Chain = ReturnType<typeof ed.chain>
+    expectTypeOf(ed.chain().take).toEqualTypeOf<(n: number) => Chain>()
+    expectTypeOf(ed.chain().insertText).toEqualTypeOf<(text: string) => Chain>()
+    expectTypeOf(ed.chain().command).toEqualTypeOf<(fn: Command) => Chain>()
+    expectTypeOf(ed.chain().take(1).undo().run()).toEqualTypeOf<boolean>()
+    expectTypeOf(ed.can().chain().take(1).run()).toEqualTypeOf<boolean>()
+    expectTypeOf(ed.chain().command(({ tr }) => tr.rejected === null).run).toEqualTypeOf<() => boolean>()
+    // @ts-expect-error unknown command
+    ed.chain().nope()
+    // @ts-expect-error wrong argument type
+    ed.chain().take('x')
+    expectTypeOf(ed.chain().take(1)).toEqualTypeOf<Chain>()
+    expectTypeOf(ed.joinHistory(() => 1)).toEqualTypeOf<number>()
+    // A composed command runs others on its own tr through props.commands (booleans, no dispatch).
+    const composed: Command = ({ commands }) => commands.insertText!('x') && commands.splitBlock!()
+    expectTypeOf(ed.chain().command(composed).run()).toEqualTypeOf<boolean>()
+    expectTypeOf<Parameters<Command>[0]['commands']['insertText']>().toEqualTypeOf<(...args: any[]) => boolean>()
+  })
+
   it('an any-typed plugin contributes no commands instead of collapsing to any', () => {
     expectTypeOf<CommandsOfPlugin<AnyPlugin>>().toEqualTypeOf<{}>()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

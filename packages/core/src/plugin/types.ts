@@ -62,11 +62,39 @@ export interface InputRule<Ctx = PluginContext<any, any, any, any>> {
 }
 
 /**
- * A command: edits `tr` (dispatched for it by the caller) and returns whether it applied. Edit `tr`
- * only: a command that dispatches on its own (`editor.dispatch`) makes `tr` stale, so the caller's
- * dispatch of `tr` is dropped as outdated, and `can()` would dispatch for real.
+ * The editor's commands bound to the tr a command runs on (`CommandProps.commands`): each runs its
+ * command on that same tr and returns whether it applied, without dispatching. Untyped arguments:
+ * `Command` does not know the editor's plugin list.
  */
-export type Command = (props: { tr: Transaction; state: EditorState; editor: Editor }) => boolean
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type TrCommands = Record<string, (...args: any[]) => boolean>
+
+/** What a `Command` is called with. */
+export interface CommandProps {
+  /** The tr to edit. In a chain it already holds the earlier steps: read positions from it. */
+  tr: Transaction
+  /**
+   * The state as `tr` has it so far (doc, selection, stored marks). Plugin states (and so
+   * `ctx.getState()`) are those from before the tr.
+   */
+  state: EditorState
+  editor: Editor
+  /**
+   * Every command of the editor, run on this same `tr` (see `TrCommands`): compose commands with
+   * these, never with `editor.commands`, which dispatch.
+   */
+  commands: TrCommands
+}
+
+/**
+ * A command: edits `tr` (dispatched for it by the caller) and returns whether it applied. Edit `tr`
+ * only, and read positions from it (or `state`), not from `editor.state`: in a chain, `tr` already
+ * holds the earlier steps. To run another command as part of this one, call it through
+ * `props.commands`. A command that dispatches on its own (`editor.dispatch`, `editor.commands`) makes
+ * `tr` stale, so the caller's dispatch of `tr` is dropped as outdated, `can()` would dispatch for
+ * real, and in a chain it throws in dev.
+ */
+export type Command = (props: CommandProps) => boolean
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type CommandFactory = (...args: any[]) => Command
@@ -78,6 +106,20 @@ export type NoOptions = Record<never, never>
 /** Command factories turned into callables that run the command and return whether it applied. */
 export type BoundCommands<C> = {
   [K in keyof C]: C[K] extends (...args: infer A) => Command ? (...args: A) => boolean : never
+}
+
+/**
+ * `editor.chain()`: every command of `C` with its parameters, each recording a step and returning the
+ * chain, plus `command(fn)` for an inline step and `run()`, which runs the steps on one tr (see
+ * `Editor.chain`).
+ */
+export type ChainedCommands<C> = {
+  [K in Exclude<keyof C, 'command' | 'run'>]: C[K] extends (...args: infer A) => Command ? (...args: A) => ChainedCommands<C> : never
+} & {
+  /** An inline step: edits the chain's tr and returns whether it applied, like a `Command`. */
+  command(fn: Command): ChainedCommands<C>
+  /** Runs the steps on one tr and dispatches it once; false when a step failed or the tr was dropped. */
+  run(): boolean
 }
 
 export interface PluginContext<O, S, C extends CommandMap = NoOptions, T = unknown> {
@@ -129,6 +171,13 @@ export interface NodeSpec {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export interface MarkSpec<D = Data, O = any> {
   render: (data: D, ctx: { options: O }) => MarkDOM
+  /**
+   * Whether text typed (pasted, composed) at an edge of the mark gets it. Default true. A
+   * non-inclusive mark (a link) is carried only inside it: a caret keeps it when the characters
+   * before and after it both have it with equal data, so it does not grow at its end, at its start
+   * at a block start or after an inline node, or next to a different mark of its type.
+   */
+  inclusive?: boolean
 }
 
 export type DOMEventName = 'keydown' | 'beforeinput' | 'input'
@@ -234,11 +283,22 @@ export interface PluginSpec<
   inputRules?: InputRule<PluginContext<O, S, C, T>>[]
   handleDOMEvents?: Partial<Record<DOMEventName, (event: Event, ctx: PluginContext<O, S, C, T>) => boolean>>
   filterTransaction?: (tr: Transaction, state: EditorState) => boolean
-  appendTransaction?: (trs: Transaction[], oldState: EditorState, newState: EditorState) => Transaction | null
   /**
-   * Fixes one entry of a changed doc (edits go on `tr`). Also runs on the content the constructor
-   * loads, before any command is bound: `ctx.commands` is empty and `ctx.storage` undefined there, so
-   * edit through `tr` only.
+   * A follow-up tr after `trs` were applied, or null. `newState` is the editor's state by then, so
+   * `ctx.editor.createTransaction()` starts from it (with the editor's dev mode).
+   */
+  appendTransaction?: (
+    trs: Transaction[],
+    oldState: EditorState,
+    newState: EditorState,
+    ctx: PluginContext<O, S, C, T>,
+  ) => Transaction | null
+  /**
+   * Fixes one entry of a changed doc (edits go on `tr`). On load (the constructor, `setContent`) it
+   * is called for every entry; after an edit, only for the elements whose content (or data) the tr
+   * changed, their ancestors, and the inline content (texts, inline elements) of those: an untouched
+   * block is not visited again. Also runs on the content the constructor loads, before any command is bound:
+   * `ctx.commands` is empty and `ctx.storage` undefined there, so edit through `tr` only.
    */
   normalize?: (entry: [Node, Path], tr: Transaction, ctx: PluginContext<O, S, C, T>) => void
   parseHTML?: ParseRule[]

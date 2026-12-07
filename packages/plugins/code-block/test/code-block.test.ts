@@ -305,6 +305,30 @@ describe('code block commands', () => {
     expect(ed.commands.setCodeBlock()).toBe(false)
   })
 
+  it('setCodeBlock leaves a textblock whose parent does not accept a code block there (a toggle summary)', () => {
+    // The shape of `@penline/toggle`: a summary textblock the container requires first.
+    const box = definePlugin({ name: 'box', node: { kind: 'block', content: 'boxTitle boxBody' } })
+    const boxTitle = definePlugin({ name: 'boxTitle', node: { kind: 'block', content: 'inline', group: [] } })
+    const boxBody = definePlugin({ name: 'boxBody', node: { kind: 'block', content: 'block+', group: [] } })
+    const ed = createTestEditor({
+      plugins: [paragraph, bold, codeBlock, box, boxTitle, boxBody],
+      doc: doc(el('box', el('boxTitle', txt('title')), el('boxBody', p(txt('body'))))),
+      selection: caret([0, 0, 0], 2),
+    })
+    const before = ed.getJSON()
+    expect(ed.can().setCodeBlock()).toBe(false)
+    expect(ed.commands.setCodeBlock()).toBe(false)
+    expect(ed.getJSON()).toEqual(before)
+    // The body's paragraph converts.
+    const body = createTestEditor({
+      plugins: [paragraph, bold, codeBlock, box, boxTitle, boxBody],
+      doc: doc(el('box', el('boxTitle', txt('title')), el('boxBody', p(txt('body'))))),
+      selection: caret([0, 1, 0, 0], 1),
+    })
+    expect(body.commands.setCodeBlock()).toBe(true)
+    expect(stripIds(body.getJSON())).toEqual(stripIds(doc(el('box', el('boxTitle', txt('title')), el('boxBody', code('body'))))))
+  })
+
   it('setCodeBlock is false inside a code block or with an unsafe language', () => {
     expect(setup(doc(code('a')), caret([0, 0], 0)).commands.setCodeBlock()).toBe(false)
     const ed = setup(doc(p(txt('a'))), caret([0, 0], 0))

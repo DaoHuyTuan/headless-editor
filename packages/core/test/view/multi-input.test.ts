@@ -8,7 +8,7 @@ import type { Decoration } from '../../src/view/decorations'
 import { readDomSelection, writeDomSelection } from '../../src/view/dom-selection'
 import { createTestEditor, doc, el, txt } from '../../src/testing/index'
 import { testBold, testParagraph } from '../fixtures'
-import { inputScenarios, recordInput } from '../transaction/single-range-input-scenarios'
+import { inputScenarios, nonInclusiveInputScenarios, recordInput } from '../transaction/single-range-input-scenarios'
 import recorded from '../transaction/single-range-input-ops.json'
 
 const at = (path: Path, offset: number) => ({ path, offset })
@@ -257,4 +257,28 @@ describe('single-range parity with the implementation before multi-range input',
       expect(now.trs.map((t) => docOps(t.ops))).toEqual(was.trs.map((t) => docOps(t.ops)))
     })
   }
+})
+
+describe('single-range input scenarios with a non-inclusive mark', () => {
+  const byName = new Map(nonInclusiveInputScenarios.map((s) => [s.name, s]))
+  const run = (name: string) => recordInput(byName.get(name)!)
+  const bold: Mark = { type: 'bold', data: {} }
+  const lnk: Mark = { type: 'lnk', data: {} }
+  const kids = (d: Doc) => (d.children[0] as ElementNode).children
+
+  it('typing at the end of a link keeps its other marks, not the link', async () => {
+    expect(kids((await run('type at the end of a link')).doc)).toEqual([txt('ab'), txt('cd', bold, lnk), txt('qy', bold)])
+  })
+
+  it('typing in the middle of a link extends it', async () => {
+    expect(kids((await run('type in the middle of a link')).doc)).toEqual([txt('ab'), txt('cqd', bold, lnk)])
+  })
+
+  it('typing at the start of a link after text follows the text before', async () => {
+    expect(kids((await run('type at the start of a link after text')).doc)).toEqual([txt('abq'), txt('cd', bold, lnk)])
+  })
+
+  it('composing at the end of a link does not extend it', async () => {
+    expect(kids((await run('compose at the end of a link')).doc)).toEqual([txt('ab'), txt('cd', bold, lnk), txt('X', bold)])
+  })
 })

@@ -7,7 +7,7 @@ import type { EditorState } from '../../src/state'
 import { isMarkActive, marksAt } from '../../src/transaction/marks'
 import { Transaction } from '../../src/transaction/transaction'
 import { atomEl, createTestEditor, doc, el, stripIds, txt } from '../../src/testing/index'
-import { record, registry, scenarios } from './single-range-mark-scenarios'
+import { lnkMark, nonInclusiveScenarios, record, registry, scenarios } from './single-range-mark-scenarios'
 import recorded from './single-range-mark-ops.json'
 
 const at = (path: Path, offset: number) => ({ path, offset })
@@ -196,6 +196,41 @@ describe('marks on every range', () => {
     expect(stripIds(ed.state.doc as Doc)).toEqual(stripIds(doc(p('a', t('b', ital), 'cd', t('e', ital), 'f'))))
     expect(ed.commands.unsetMark('italic')).toBe(true)
     expect(stripIds(ed.state.doc as Doc)).toEqual(stripIds(doc(p('abcdef'))))
+  })
+})
+
+describe('single-range mark scenarios with a non-inclusive mark', () => {
+  const byName = new Map(nonInclusiveScenarios.map((s) => [s.name, s]))
+  const run = (name: string) => record(byName.get(name)!)
+  const ital = { type: 'italic', data: {} }
+
+  it('marksAt drops the link at its end and start, keeps it in its middle', () => {
+    expect(run('marksAt the end of a link').returned).toEqual([bold])
+    expect(run('marksAt the start of a link').returned).toEqual([])
+    expect(run('marksAt the middle of a link').returned).toEqual([bold, lnkMark])
+  })
+
+  it('isMarkActive at the end of a link: the link is not active, bold is', () => {
+    expect(run('isMarkActive at the end and in the middle of a link').returned).toEqual([false, true])
+  })
+
+  it('a caret mark edit at the end of a link stores the other marks only', () => {
+    const toggled = run('toggleMark at the end of a link')
+    expect(toggled.ops).toEqual([])
+    expect(toggled.storedMarks).toEqual([bold, ital])
+    const removed = run('removeMark at the end of a link')
+    expect(removed.ops).toEqual([])
+    expect(removed.storedMarks).toEqual([])
+  })
+
+  it('a caret mark edit in the middle of a link keeps it', () => {
+    expect(run('toggleMark in the middle of a link').storedMarks).toEqual([bold, ital, lnkMark])
+  })
+
+  it('a range mark edit over a link is unchanged (marks of the covered text)', () => {
+    const out = run('addMark over a link range')
+    // add_mark appends (normalization sorts by rank later).
+    expect(out.doc.children[0]!.children).toEqual([txt('ab'), txt('cd', 'bold', lnkMark, 'italic'), txt('ef')])
   })
 })
 

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import { definePlugin } from '../../src/plugin/define'
 import { createSelection, isNodeRange, single } from '../../src/model/selection'
 import type { Doc, ElementNode, Node, Path, Selection, SelectionRange } from '../../src/model/types'
 import type { EditorState } from '../../src/state'
@@ -425,4 +427,36 @@ describe('single-range parity with the implementation before multi-range editing
       expect(now.returned).toEqual(was.returned)
     })
   }
+})
+
+describe('typing at several carets next to a non-inclusive mark', () => {
+  const lnk = definePlugin({
+    name: 'lnk',
+    mark: { inclusive: false, render: () => ({ tag: 'a' }) },
+    data: z.object({ href: z.string() }),
+  })
+  const L = (href: string) => ({ type: 'lnk', data: { href } })
+  const setupL = (d: Doc, ...ranges: SelectionRange[]) =>
+    createTestEditor({ plugins: [testParagraph, testBold, lnk], doc: d, selection: createSelection(ranges) })
+  const type = (ed: ReturnType<typeof setupL>, text: string) => {
+    for (const ch of text) ed.handleIntent({ inputType: 'insertText', data: ch, range: null })
+  }
+
+  it('carets at the ends of two different links: neither link grows', () => {
+    const ed = setupL(doc(p(txt('ab', L('a')), ' ', txt('cd', L('c')))), caret([0, 0], 2), caret([0, 2], 2))
+    type(ed, 'x')
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p(txt('ab', L('a')), 'x ', txt('cd', L('c')), 'x'))))
+  })
+
+  it('two carets inside one link: the link grows at both', () => {
+    const ed = setupL(doc(p(txt('abcd', L('a')))), caret([0, 0], 1), caret([0, 0], 3))
+    type(ed, 'x')
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p(txt('axbcxd', L('a'))))))
+  })
+
+  it('one caret inside a link, one at its end: only the inner one extends it', () => {
+    const ed = setupL(doc(p(txt('abcd', 'bold', L('a')))), caret([0, 0], 2), caret([0, 0], 4))
+    type(ed, 'x')
+    expect(stripIds(ed.getJSON())).toEqual(stripIds(doc(p(txt('abxcd', 'bold', L('a')), txt('x', 'bold')))))
+  })
 })
